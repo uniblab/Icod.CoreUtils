@@ -15,6 +15,18 @@ public sealed class BinaryAndOperandTests {
 		Assert.Equal( new byte[] { (byte)'1', (byte)':' }.Concat( input ).Concat( Encoding.UTF8.GetBytes( Environment.NewLine ) ).ToArray(), result.Output );
 	}
 
+	/// <summary>Verifies that a BRE can match past NUL and malformed UTF-8 without changing the input bytes.</summary>
+	/// <returns>A task that represents the asynchronous test.</returns>
+	[Fact]
+	public async Task PatternSearchPreservesOriginalBytes() {
+		byte[] input = [ 0xFF, .. "\0x\nx\r\n"u8 ];
+		byte[] expected = [ .. "1:"u8, 0xFF, .. "\0x\n  x\r\n"u8 ];
+		var result = await RunAsync( [ "-w1", "-s:", "-bpx$" ], input );
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Empty( result.Error );
+		Assert.Equal( expected, result.Output );
+	}
+
 	/// <summary>Verifies that numbering continues across file operands.</summary>
 	/// <returns>A task that represents the asynchronous test.</returns>
 	[Fact]

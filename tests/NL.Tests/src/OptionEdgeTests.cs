@@ -91,6 +91,25 @@ public sealed class OptionEdgeTests {
 		);
 	}
 
+	/// <summary>Verifies that the GNU BRE character class follows the same locale as line decoding.</summary>
+	/// <param name="locale">The process locale for this invocation.</param>
+	/// <param name="expected">The expected numbering of the UTF-8 input.</param>
+	/// <returns>A task that represents the asynchronous test.</returns>
+	[Theory]
+	[InlineData( "C", "  é\n1:a\n" )]
+	[InlineData( "POSIX", "  é\n1:a\n" )]
+	[InlineData( "C.UTF-8", "1:é\n2:a\n" )]
+	public async Task PatternCharacterClassFollowsLocale( string locale, string expected ) {
+		var result = await RunAsync(
+			[ "-bp[[:alpha:]]", "-w1", "-s:" ],
+			"é\na\n"u8.ToArray(),
+			locale
+		);
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Empty( result.Error );
+		Assert.Equal( Encoding.UTF8.GetBytes( expected ), result.Output );
+	}
+
 	/// <summary>Verifies that one-character delimiter completion follows the active locale profile.</summary>
 	/// <returns>A task that represents the asynchronous test.</returns>
 	[Fact]

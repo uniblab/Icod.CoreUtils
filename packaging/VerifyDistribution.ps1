@@ -360,7 +360,7 @@ try {
         throw "Router package '$routerPackagePath' was not produced."
     }
 
-    $requiredPackageFiles = @('coreutils.dll')
+    $requiredPackageFiles = @('coreutils.dll', 'Icod.Expressions.dll')
     foreach ($commandName in $commandNames) {
         $requiredPackageFiles += "$commandName.dll"
     }
