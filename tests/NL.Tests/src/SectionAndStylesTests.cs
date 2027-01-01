@@ -70,6 +70,28 @@ public sealed class SectionAndStylesTests {
 		Assert.Equal( "     1\t\\:\\:\n"u8.ToArray(), result.Output );
 	}
 
+	/// <summary>Verifies independent GNU BRE searches and continuous numbering across all three sections.</summary>
+	/// <returns>A task that represents the asynchronous test.</returns>
+	[Fact]
+	public async Task SectionPatternsSelectOnlyMatchingLines() {
+		var result = await RunAsync(
+			[ "-p", "-w1", "-s:", @"-hp^H\+$", @"-bp\([[:digit:]]\{2\}\)-\1", "-fp^end$" ],
+			"\\:\\:\\:\nHH\nend\n\\:\\:\nx 12-12 y\nx 12-13 y\n\\:\nend\nHH\n"u8.ToArray()
+		);
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Empty( result.Error );
+		Assert.Equal(
+			Encoding.UTF8.GetBytes(
+				string.Concat(
+					Environment.NewLine, "1:HH\n  end\n",
+					Environment.NewLine, "2:x 12-12 y\n  x 12-13 y\n",
+					Environment.NewLine, "3:end\n  HH\n"
+				)
+			),
+			result.Output
+		);
+	}
+
 	/// <summary>Verifies independent header, body, and footer style selection.</summary>
 	/// <returns>A task that represents the asynchronous test.</returns>
 	[Fact]
