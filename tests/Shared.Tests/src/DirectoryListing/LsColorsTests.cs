@@ -4,6 +4,7 @@ using Icod.CoreUtils.Shared.DirectoryListing;
 using Xunit;
 
 /// <summary>Verifies GNU LS_COLORS parsing, matching, and presentation controls.</summary>
+public sealed class LsColorsTests {
 	/// <summary>Verifies literal brackets, character classes and case-sensitive color selectors.</summary>
 	[Theory]
 	[InlineData( ".lib1.cs", "*.cs", true )]
@@ -25,7 +26,6 @@ using Xunit;
 		Assert.Equal( "0", colors.ResolveStyle( ".sample1.CS", "fi" ) );
 	}
 
-public sealed class LsColorsTests {
 	/// <summary>Verifies decoded indicator and extension rules.</summary>
 	[Fact]
 	public void ParsesIndicatorsPatternsAndEscapes() {
