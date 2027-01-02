@@ -1,333 +1,214 @@
 # Icod.CoreUtils
 
-![Icod Coreutils](https://raw.githubusercontent.com/uniblab/Icod.CoreUtils/v1.0.1/Icod.CoreUtils.banner.png)
+![Icod.CoreUtils — GNU Coreutils for .NET](https://raw.githubusercontent.com/uniblab/Icod.CoreUtils/1f762a090a190d98f20d2f32d1a46f6f8d78844b/Icod.CoreUtils.banner.png)
 
-[![Pull request validation](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/pull-request.yaml/badge.svg)](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/pull-request.yaml)
-[![Main validation](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/main.yaml/badge.svg?branch=main)](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/main.yaml)
+[![PR Staging build](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/pull-request.yaml/badge.svg?event=pull_request)](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/pull-request.yaml)
+[![Main Release validation](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/main.yaml/badge.svg?branch=main)](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/main.yaml)
 
-A cross-platform, managed implementation of the GNU Coreutils/Fileutils/Textutils command family for **.NET 10**, written in **C# 13**.
+Run **105 commands** on Windows, Linux and macOS with one **.NET 10** tool.
+Use `coreutils ls` to list files, `coreutils sort` to order lines or
+`coreutils sha256sum` to check a download. The same commands are available
+as standalone executables.
 
-`Icod.CoreUtils` brings familiar Unix command-line utilities to Windows, Linux, and macOS while preserving GNU-compatible command syntax and behavior wherever the underlying operating system permits it. The implementation is managed C# rather than a wrapper around installed GNU executables: ordinary command behavior is implemented by the repository itself.
+`Icod.CoreUtils` implements the commands in C# 13 and runs without a local
+GNU Coreutils installation. It is an independent project with no affiliation
+to GNU or the Free Software Foundation.
 
-The current suite contains **105 command projects**, available both as individual executables and through the `coreutils` multicall router.
+[Router manual](https://github.com/uniblab/Icod.CoreUtils/blob/main/coreutils/README.md) · [Release archives](https://github.com/uniblab/Icod.CoreUtils/releases) · [Compatibility](https://github.com/uniblab/Icod.CoreUtils/blob/main/Icod.CoreUtils-Upstream-Version-Ledger.md) · [Build and packaging](https://github.com/uniblab/Icod.CoreUtils/blob/main/packaging/README.md)
 
-> [!IMPORTANT]
-> `Icod.CoreUtils` is an independent implementation and is not an official GNU or Free Software Foundation project. GNU Coreutils is used as the primary behavioral and command-line compatibility reference.
+## .NET tool router
 
-## Acknowledgments and attribution
+With the .NET 10 SDK installed, get [Icod.CoreUtils](https://www.nuget.org/packages/Icod.CoreUtils)
+from NuGet and list the available commands.
 
-`Icod.CoreUtils` stands on a long tradition of Unix command-line software. It is inspired by the original UNIX utilities and by decades of design, implementation, maintenance, documentation, and testing performed by the many authors, maintainers, and contributors responsible for GNU fileutils, textutils, shellutils, and GNU Coreutils. Their work provides the historical and behavioral foundation against which this independent managed implementation is designed and audited.
+```sh
+dotnet tool install --global Icod.CoreUtils
+coreutils --help
+```
 
-The original UNIX systems and utilities, GNU Coreutils and its predecessor projects, and their respective source code and copyrights remain the work of their respective authors and copyright holders.
+For an existing installation, use the update command.
 
-**C#/.NET migration and Icod.CoreUtils implementation:** Timothy J. Bruce <uniblab@hotmail.com>
+```sh
+dotnet tool update --global Icod.CoreUtils
+```
 
-**Copyright (C) 2026 Timothy J. Bruce <uniblab@hotmail.com>.**
+Append `--version 1.0.5` to either `dotnet tool` command to select this release.
 
-This attribution is intended to recognize the work on which `Icod.CoreUtils` is based and inspired while distinguishing that prior work from the independent C#/.NET implementation in this repository.
+## Support the Project
 
-## Goals
+If `Icod.CoreUtils` saves you or your team time, please consider supporting
+its continued development and maintenance.
 
-The project aims to provide:
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-BF3989?logo=githubsponsors)](https://github.com/sponsors/uniblab)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-087EA4?logo=kofi)](https://ko-fi.com/TimothyBruce)
+[![PayPal](https://img.shields.io/badge/PayPal-Support-0070BA?logo=paypal)](https://paypal.me/uniblab)
 
-- familiar GNU Coreutils behavior, option syntax, diagnostics, output formats, and exit-status conventions;
-- one maintained C# implementation that can run across Windows, Linux, and macOS;
-- explicit handling of differences between POSIX and Windows filesystems, processes, terminals, security models, and path grammars;
-- managed implementations of command behavior rather than delegating ordinary work to an installed host utility;
-- reusable, independently testable command engines separated from their executable process hosts;
-- deterministic and testable abstractions for paths, filesystems, terminal behavior, process interaction, cancellation, and standard streams;
-- controlled diagnostics for genuinely unsupported operating-system facilities rather than silently pretending that another platform provides Unix capabilities it does not have;
-- both traditional standalone command executables and a convenient single `coreutils` .NET tool router.
+## Quick start
 
-Compatibility is an ongoing engineering target rather than a claim that every operating system exposes identical facilities. Commands whose semantics depend on SELinux, POSIX ownership, special files, terminal descriptors, privilege boundaries, or other platform-specific facilities may necessarily differ in availability while retaining controlled and documented behavior.
+Use `coreutils COMMAND [OPTION]... [ARG]...`. To list the current directory
+and look up the options for `ls`, run these commands.
+
+```sh
+coreutils ls -la
+coreutils ls --help
+```
+
+You can also pipe one command into another. This example prints the numbers
+1 through 5 and keeps the last two lines.
+
+```sh
+coreutils seq 1 5 | coreutils tail -n 2
+```
+
+```text
+4
+5
+```
+
+In **1.0.5**, [`nl`](https://github.com/uniblab/Icod.CoreUtils/blob/main/nl/README.md) uses
+[Icod.Expressions 1.0.0](https://www.nuget.org/packages/Icod.Expressions/1.0.0)
+for GNU basic regular expressions. To keep all five lines and number only the
+ones containing `2` or `4`, use the `p` pattern style for body lines.
+
+```sh
+coreutils seq 1 5 | coreutils nl -b "p[24]"
+```
 
 ## Current command suite
 
-The `coreutils` router currently includes **105 command projects**:
+Select a command for its manual, or run `coreutils COMMAND --help`.
 
-<details>
-<summary>Show all 105 commands</summary>
+| Task | Commands |
+| --- | --- |
+| List files and inspect storage | [`df`](https://github.com/uniblab/Icod.CoreUtils/blob/main/df/README.md), [`dir`](https://github.com/uniblab/Icod.CoreUtils/blob/main/dir/README.md), [`dircolors`](https://github.com/uniblab/Icod.CoreUtils/blob/main/dircolors/README.md), [`du`](https://github.com/uniblab/Icod.CoreUtils/blob/main/du/README.md), [`ls`](https://github.com/uniblab/Icod.CoreUtils/blob/main/ls/README.md), [`stat`](https://github.com/uniblab/Icod.CoreUtils/blob/main/stat/README.md), [`vdir`](https://github.com/uniblab/Icod.CoreUtils/blob/main/vdir/README.md) |
+| Work with paths and links | [`basename`](https://github.com/uniblab/Icod.CoreUtils/blob/main/basename/README.md), [`dirname`](https://github.com/uniblab/Icod.CoreUtils/blob/main/dirname/README.md), [`link`](https://github.com/uniblab/Icod.CoreUtils/blob/main/link/README.md), [`ln`](https://github.com/uniblab/Icod.CoreUtils/blob/main/ln/README.md), [`pathchk`](https://github.com/uniblab/Icod.CoreUtils/blob/main/pathchk/README.md), [`pwd`](https://github.com/uniblab/Icod.CoreUtils/blob/main/pwd/README.md), [`readlink`](https://github.com/uniblab/Icod.CoreUtils/blob/main/readlink/README.md), [`realpath`](https://github.com/uniblab/Icod.CoreUtils/blob/main/realpath/README.md), [`unlink`](https://github.com/uniblab/Icod.CoreUtils/blob/main/unlink/README.md) |
+| Create, copy and move files | [`cp`](https://github.com/uniblab/Icod.CoreUtils/blob/main/cp/README.md), [`dd`](https://github.com/uniblab/Icod.CoreUtils/blob/main/dd/README.md), [`install`](https://github.com/uniblab/Icod.CoreUtils/blob/main/install/README.md), [`mkdir`](https://github.com/uniblab/Icod.CoreUtils/blob/main/mkdir/README.md), [`mkfifo`](https://github.com/uniblab/Icod.CoreUtils/blob/main/mkfifo/README.md), [`mknod`](https://github.com/uniblab/Icod.CoreUtils/blob/main/mknod/README.md), [`mktemp`](https://github.com/uniblab/Icod.CoreUtils/blob/main/mktemp/README.md), [`mv`](https://github.com/uniblab/Icod.CoreUtils/blob/main/mv/README.md), [`touch`](https://github.com/uniblab/Icod.CoreUtils/blob/main/touch/README.md) |
+| Remove, resize and sync files | [`rm`](https://github.com/uniblab/Icod.CoreUtils/blob/main/rm/README.md), [`rmdir`](https://github.com/uniblab/Icod.CoreUtils/blob/main/rmdir/README.md), [`shred`](https://github.com/uniblab/Icod.CoreUtils/blob/main/shred/README.md), [`sync`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sync/README.md), [`truncate`](https://github.com/uniblab/Icod.CoreUtils/blob/main/truncate/README.md) |
+| Set permissions and security contexts | [`chcon`](https://github.com/uniblab/Icod.CoreUtils/blob/main/chcon/README.md), [`chgrp`](https://github.com/uniblab/Icod.CoreUtils/blob/main/chgrp/README.md), [`chmod`](https://github.com/uniblab/Icod.CoreUtils/blob/main/chmod/README.md), [`chown`](https://github.com/uniblab/Icod.CoreUtils/blob/main/chown/README.md), [`runcon`](https://github.com/uniblab/Icod.CoreUtils/blob/main/runcon/README.md) |
+| Read and count lines or bytes | [`cat`](https://github.com/uniblab/Icod.CoreUtils/blob/main/cat/README.md), [`head`](https://github.com/uniblab/Icod.CoreUtils/blob/main/head/README.md), [`nl`](https://github.com/uniblab/Icod.CoreUtils/blob/main/nl/README.md), [`od`](https://github.com/uniblab/Icod.CoreUtils/blob/main/od/README.md), [`tac`](https://github.com/uniblab/Icod.CoreUtils/blob/main/tac/README.md), [`tail`](https://github.com/uniblab/Icod.CoreUtils/blob/main/tail/README.md), [`wc`](https://github.com/uniblab/Icod.CoreUtils/blob/main/wc/README.md) |
+| Format and transform text | [`cut`](https://github.com/uniblab/Icod.CoreUtils/blob/main/cut/README.md), [`expand`](https://github.com/uniblab/Icod.CoreUtils/blob/main/expand/README.md), [`fmt`](https://github.com/uniblab/Icod.CoreUtils/blob/main/fmt/README.md), [`fold`](https://github.com/uniblab/Icod.CoreUtils/blob/main/fold/README.md), [`paste`](https://github.com/uniblab/Icod.CoreUtils/blob/main/paste/README.md), [`pr`](https://github.com/uniblab/Icod.CoreUtils/blob/main/pr/README.md), [`ptx`](https://github.com/uniblab/Icod.CoreUtils/blob/main/ptx/README.md), [`tr`](https://github.com/uniblab/Icod.CoreUtils/blob/main/tr/README.md), [`unexpand`](https://github.com/uniblab/Icod.CoreUtils/blob/main/unexpand/README.md) |
+| Compare, sort and shuffle | [`comm`](https://github.com/uniblab/Icod.CoreUtils/blob/main/comm/README.md), [`join`](https://github.com/uniblab/Icod.CoreUtils/blob/main/join/README.md), [`shuf`](https://github.com/uniblab/Icod.CoreUtils/blob/main/shuf/README.md), [`sort`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sort/README.md), [`tsort`](https://github.com/uniblab/Icod.CoreUtils/blob/main/tsort/README.md), [`uniq`](https://github.com/uniblab/Icod.CoreUtils/blob/main/uniq/README.md) |
+| Split and redirect output | [`csplit`](https://github.com/uniblab/Icod.CoreUtils/blob/main/csplit/README.md), [`split`](https://github.com/uniblab/Icod.CoreUtils/blob/main/split/README.md), [`tee`](https://github.com/uniblab/Icod.CoreUtils/blob/main/tee/README.md) |
+| Encode and decode data | [`base32`](https://github.com/uniblab/Icod.CoreUtils/blob/main/base32/README.md), [`base64`](https://github.com/uniblab/Icod.CoreUtils/blob/main/base64/README.md), [`basenc`](https://github.com/uniblab/Icod.CoreUtils/blob/main/basenc/README.md) |
+| Calculate checksums and hashes | [`b2sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/b2sum/README.md), [`cksum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/cksum/README.md), [`md5sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/md5sum/README.md), [`sha1sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sha1sum/README.md), [`sha224sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sha224sum/README.md), [`sha256sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sha256sum/README.md), [`sha384sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sha384sum/README.md), [`sha512sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sha512sum/README.md), [`sum`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sum/README.md) |
+| Print text and work with numbers | [`echo`](https://github.com/uniblab/Icod.CoreUtils/blob/main/echo/README.md), [`expr`](https://github.com/uniblab/Icod.CoreUtils/blob/main/expr/README.md), [`factor`](https://github.com/uniblab/Icod.CoreUtils/blob/main/factor/README.md), [`numfmt`](https://github.com/uniblab/Icod.CoreUtils/blob/main/numfmt/README.md), [`printf`](https://github.com/uniblab/Icod.CoreUtils/blob/main/printf/README.md), [`seq`](https://github.com/uniblab/Icod.CoreUtils/blob/main/seq/README.md), [`yes`](https://github.com/uniblab/Icod.CoreUtils/blob/main/yes/README.md) |
+| Run commands and control execution | [`chroot`](https://github.com/uniblab/Icod.CoreUtils/blob/main/chroot/README.md), [`env`](https://github.com/uniblab/Icod.CoreUtils/blob/main/env/README.md), [`false`](https://github.com/uniblab/Icod.CoreUtils/blob/main/false/README.md), [`nice`](https://github.com/uniblab/Icod.CoreUtils/blob/main/nice/README.md), [`nohup`](https://github.com/uniblab/Icod.CoreUtils/blob/main/nohup/README.md), [`sleep`](https://github.com/uniblab/Icod.CoreUtils/blob/main/sleep/README.md), [`stdbuf`](https://github.com/uniblab/Icod.CoreUtils/blob/main/stdbuf/README.md), [`test`](https://github.com/uniblab/Icod.CoreUtils/blob/main/test/README.md), [`timeout`](https://github.com/uniblab/Icod.CoreUtils/blob/main/timeout/README.md), [`true`](https://github.com/uniblab/Icod.CoreUtils/blob/main/true/README.md) |
+| Inspect the system and terminal | [`arch`](https://github.com/uniblab/Icod.CoreUtils/blob/main/arch/README.md), [`date`](https://github.com/uniblab/Icod.CoreUtils/blob/main/date/README.md), [`hostid`](https://github.com/uniblab/Icod.CoreUtils/blob/main/hostid/README.md), [`hostname`](https://github.com/uniblab/Icod.CoreUtils/blob/main/hostname/README.md), [`nproc`](https://github.com/uniblab/Icod.CoreUtils/blob/main/nproc/README.md), [`printenv`](https://github.com/uniblab/Icod.CoreUtils/blob/main/printenv/README.md), [`stty`](https://github.com/uniblab/Icod.CoreUtils/blob/main/stty/README.md), [`tty`](https://github.com/uniblab/Icod.CoreUtils/blob/main/tty/README.md), [`uname`](https://github.com/uniblab/Icod.CoreUtils/blob/main/uname/README.md) |
+| Identify users and groups | [`groups`](https://github.com/uniblab/Icod.CoreUtils/blob/main/groups/README.md), [`id`](https://github.com/uniblab/Icod.CoreUtils/blob/main/id/README.md), [`logname`](https://github.com/uniblab/Icod.CoreUtils/blob/main/logname/README.md), [`pinky`](https://github.com/uniblab/Icod.CoreUtils/blob/main/pinky/README.md), [`users`](https://github.com/uniblab/Icod.CoreUtils/blob/main/users/README.md), [`who`](https://github.com/uniblab/Icod.CoreUtils/blob/main/who/README.md), [`whoami`](https://github.com/uniblab/Icod.CoreUtils/blob/main/whoami/README.md) |
 
-`arch`, `b2sum`, `base32`, `base64`, `basename`, `basenc`, `cat`, `chcon`, `chgrp`, `chmod`, `chown`, `chroot`, `cksum`, `comm`, `cp`, `csplit`, `cut`, `date`, `dd`, `df`, `dir`, `dircolors`, `dirname`, `du`, `echo`, `env`, `expand`, `expr`, `factor`, `false`, `fmt`, `fold`, `groups`, `head`, `hostid`, `hostname`, `id`, `install`, `join`, `link`, `ln`, `logname`, `ls`, `md5sum`, `mkdir`, `mkfifo`, `mknod`, `mktemp`, `mv`, `nice`, `nl`, `nohup`, `nproc`, `numfmt`, `od`, `paste`, `pathchk`, `pinky`, `pr`, `printenv`, `printf`, `ptx`, `pwd`, `readlink`, `realpath`, `rm`, `rmdir`, `runcon`, `seq`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`, `sha512sum`, `shred`, `shuf`, `sleep`, `sort`, `split`, `stat`, `stdbuf`, `stty`, `sum`, `sync`, `tac`, `tail`, `tee`, `test`, `timeout`, `touch`, `tr`, `true`, `truncate`, `tsort`, `tty`, `uname`, `unexpand`, `uniq`, `unlink`, `users`, `vdir`, `wc`, `who`, `whoami`, `yes`
+## Distribution model
 
-</details>
+The NuGet tool installs a single command, `coreutils`. Each command handles
+its own options, paths, diagnostics and exit status.
 
-Each command remains a standalone executable project. The router simply provides an additional composition layer:
+For standalone executables, download the [release ZIP](https://github.com/uniblab/Icod.CoreUtils/releases)
+for your operating system and architecture. Each archive includes the router,
+the individual executables and their manuals. The executables require the
+.NET 10 runtime. Run `./ls -la` from the extracted directory on Linux or
+macOS, or `.\ls.exe -la` on Windows.
 
-```text
-coreutils COMMAND [OPTION]... [ARG]...
-```
+## Goals
 
-For example:
+The suite follows GNU command syntax, output, diagnostics and exit codes.
+Each command has a testable implementation shared by its standalone executable
+and the router. The implementations use common interfaces for paths, file
+systems, terminals, process control, cancellation and standard streams.
 
-```text
-coreutils ls -la
-coreutils sha256sum README.md
-coreutils sort input.txt
-coreutils cp source.txt destination.txt
-```
-
-Run:
-
-```text
-coreutils COMMAND --help
-```
-
-for the selected utility's command-specific help.
+Support for ownership, special files, SELinux and terminal operations depends
+on the host. Commands report unsupported operations explicitly.
 
 ## Compatibility baseline
 
-The authoritative upstream baseline for the current CoreUtils command family is **GNU Coreutils 9.11**.
-
-The repository maintains an explicit, non-floating upstream-version ledger. Completed behavior does not silently change merely because a newer upstream package becomes available. Deliberate compatibility rebases are recorded and reviewed.
-
-Important specification authorities include:
+The [upstream version ledger](https://github.com/uniblab/Icod.CoreUtils/blob/main/Icod.CoreUtils-Upstream-Version-Ledger.md)
+records the reference versions for each command. Changing a baseline requires
+an explicit compatibility review.
 
 | Authority | Baseline | Purpose |
 | --- | --- | --- |
-| GNU Coreutils | 9.11 | Primary Coreutils command behavior |
-| GNU Gnulib | Coreutils 9.11 pinned revision | Shared GNU semantics used by applicable commands |
-| POSIX | POSIX.1-2024 / Issue 8 | Standardized Unix utility and system behavior |
-| net-tools `hostname` | 2.10 | Traditional Linux `hostname` compatibility profile |
-
-The repository's `hostname` command intentionally follows the traditional Linux net-tools interface rather than treating that command as part of the GNU Coreutils specification.
-
-See [Icod.CoreUtils-Upstream-Version-Ledger.md](Icod.CoreUtils-Upstream-Version-Ledger.md) for the authoritative per-command and per-batch specification pins.
+| GNU Coreutils | 9.11 | Primary command behavior |
+| GNU Gnulib | Revision pinned by Coreutils 9.11 | Shared GNU behavior |
+| POSIX | POSIX.1-2024 / Issue 8 | Standard Unix utility and system behavior |
+| net-tools `hostname` | 2.10 | Traditional Linux `hostname` interface |
 
 ## Supported platforms
 
-The primary supported CI hosts are:
-
-| Platform | CI | Release architecture |
+| Platform | CI | Release architectures |
 | --- | --- | --- |
 | Windows | `windows-latest` | x64, ARM64 |
 | Linux | `ubuntu-latest` | x64, ARM64 |
 | macOS | `macos-latest` | x64, ARM64 |
 
-BSD portability is a best-effort project goal, but BSD is not currently part of the required CI matrix.
-
-Platform support does **not** mean that every operating system exposes identical semantics. Commands requiring facilities that do not exist on the active host must report that limitation in a controlled manner rather than fabricate success.
+BSD support is a portability goal outside the current CI matrix.
 
 ## Requirements
 
-To build the repository:
-
-- .NET 10 SDK
-- a Git client
-- Windows, Linux, or macOS
-
-The projects target:
-
-```text
-net10.0
-```
-
-and use:
-
-```text
-C# 13
-```
-
-Release archives are framework-dependent and require the .NET 10 runtime on the target machine.
+To build from source, install Git and the .NET 10 SDK on Windows, Linux or
+macOS. The projects target `net10.0` and use C# 13. The build scripts use
+Windows PowerShell on Windows and `pwsh` on Linux and macOS.
 
 ## Running from source
 
-### Multicall router
+From the repository root, invoke the router or run a command project directly.
 
-The simplest way to run a command from the source tree is through the router:
-
-```text
+```sh
 dotnet run --project coreutils/Icod.CoreUtils.Router.csproj -- ls -la
-```
-
-or:
-
-```text
 dotnet run --project coreutils/Icod.CoreUtils.Router.csproj -- sha256sum README.md
-```
-
-### Individual command projects
-
-Every retained command also has its own executable project:
-
-```text
 dotnet run --project cat/Icod.CoreUtils.Cat.csproj -- README.md
-```
-
-```text
 dotnet run --project ls/Icod.CoreUtils.Ls.csproj -- -la
-```
-
-```text
 dotnet run --project sha256sum/Icod.CoreUtils.Sha256Sum.csproj -- README.md
 ```
 
-This standalone-project structure is intentional. The router is a convenience layer; it is not the implementation of the commands themselves.
-
-## .NET tool router
-
-`coreutils/Icod.CoreUtils.Router.csproj` is configured as a .NET tool package with:
-
-```text
-PackageId:       Icod.CoreUtils
-ToolCommandName: coreutils
-```
-
-From a package source containing the package, install it with:
-
-```text
-dotnet tool install --global Icod.CoreUtils
-```
-
-Then invoke commands through:
-
-```text
-coreutils ls -la
-coreutils cat file.txt
-coreutils sha256sum file.bin
-```
-
-A locally packed package can likewise be installed from the repository's `artifacts` directory by adding that directory as a package source.
-
 ## Building, testing, and packaging
 
-The repository includes equivalent build entry points for Windows and Unix-like hosts.
+Use `build.cmd` on Windows or `sh build.sh` on Linux and macOS. Both scripts
+run `clean`, `restore`, `build`, `test`, `pack` and `validate` in sequence.
+Pass a stage name to run only that stage.
 
-### Windows
+| Task | Windows | Linux and macOS |
+| --- | --- | --- |
+| Full Debug build | `build.cmd` | `sh build.sh` |
+| Run tests | `build.cmd test` | `sh build.sh test` |
+| Pack the tool | `build.cmd pack` | `sh build.sh pack` |
+| Verify the package | `build.cmd validate` | `sh build.sh validate` |
 
-```text
-build.cmd
-```
+The scripts write packages to `artifacts/`. To try a local build, use that
+directory as the package source and install into a separate tool directory.
 
-### Linux / macOS
-
-```text
-./build.sh
-```
-
-With no argument, the scripts perform the complete local pipeline:
-
-```text
-clean
-restore
-build
-test
-pack
-validate
-```
-
-An individual stage can also be selected:
-
-```text
-build.cmd test
-build.cmd pack
-```
-
-or:
-
-```text
-./build.sh test
-./build.sh pack
-```
-
-The default script pipeline uses the `Debug` configuration and writes package artifacts to:
-
-```text
-artifacts/
+```sh
+dotnet tool install Icod.CoreUtils --source ./artifacts --tool-path ./artifacts/tools --version 1.0.5
 ```
 
 ### Manual build
 
-The equivalent basic commands are:
+Build and test the full solution with the .NET CLI.
 
-```text
+```sh
 dotnet clean Icod.CoreUtils.sln -c Debug
 dotnet restore Icod.CoreUtils.sln
 dotnet build Icod.CoreUtils.sln -c Debug --no-restore
 dotnet test Icod.CoreUtils.sln -c Debug --no-build
 ```
 
-Before release-oriented work, validate the `Release` configuration as well:
-
-```text
-dotnet clean Icod.CoreUtils.sln -c Release
-dotnet restore Icod.CoreUtils.sln
-dotnet build Icod.CoreUtils.sln -c Release --no-restore
-dotnet test Icod.CoreUtils.sln -c Release --no-build
-```
-
-The repository defines three build configurations:
-
-```text
-Debug
-Staging
-Release
-```
-
-Release builds use the repository's stricter warning policy and treat compiler warnings as errors except for the currently exempted `CS1591` documentation warning.
+For release validation, repeat these steps with `-c Release` in place of
+`-c Debug`. Release builds treat compiler warnings as errors except for
+`CS1591`.
 
 ## Continuous integration
 
-All GitHub Actions workflow files use the `.yaml` extension.
+| Trigger | Configuration | Checks |
+| --- | --- | --- |
+| [Pull request](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/pull-request.yaml) | Staging | Build and test on Windows, Linux and macOS. Linux also packs and verifies the tool. |
+| [Push to main](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/main.yaml) | Release | Validate the distribution on all six platform and architecture combinations. |
+| [Manual distribution check](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/distribution-validation.yaml) | Debug, Staging or Release | Run the same six distribution checks. |
 
-Pull requests are validated by `pull-request.yaml` in the `Staging` configuration on:
+The [release workflow](https://github.com/uniblab/Icod.CoreUtils/actions/workflows/release.yaml)
+requires a `v*` tag on a commit in `main`. The tag version must match both
+`Version` and `PackageVersion` in `Directory.Build.props`.
 
-```text
-windows-latest
-ubuntu-latest
-macos-latest
-```
-
-The Linux pull-request job also packs and validates the Staging NuGet package.
-
-Pushes to `main` are validated by `main.yaml` in the `Release` configuration across the complete supported distribution matrix:
-
-```text
-Windows x64
-Windows ARM64
-Linux x64
-Linux ARM64
-macOS x64
-macOS ARM64
-```
-
-`distribution-validation.yaml` provides the same six-platform distribution gate as a manually dispatched workflow for `Debug`, `Staging`, or `Release`.
-
-The release workflow is separately triggered by SemVer-style `v*` tags. Release tags must identify commits contained in `main`, and the tag version must agree with the centralized `<Version>` and `<PackageVersion>` values in the root `Directory.Build.props`.
-
-`release.yaml` builds six executable archives and four Unix `stdbuf` native assets in parallel. The NuGet package waits only for the four native assets, NuGet.org and GitHub Packages publish independently in parallel, and the GitHub Release is the final convergence gate.
-
-## Distribution model
-
-The project supports two complementary distribution styles.
-
-### `coreutils` router
-
-The `Icod.CoreUtils` .NET tool package installs one `coreutils` command which dispatches directly to the corresponding managed command implementation:
-
-```text
-coreutils COMMAND [OPTION]... [ARG]...
-```
-
-The selected command retains ownership of its parsing, pathname interpretation, diagnostics, command semantics, and exit status.
-
-### Standalone executables
-
-The release pipeline is also designed to produce platform-specific archives containing the traditional individual command executables together with the `coreutils` router.
-
-This allows users to choose between:
-
-```text
-coreutils ls -la
-```
-
-and the traditional form:
-
-```text
-ls -la
-```
-
-without maintaining separate command implementations.
+The workflow builds six executable archives and four native `stdbuf` libraries
+in parallel. Once the libraries are ready, it packs and verifies the .NET
+tool, then publishes to NuGet.org and GitHub Packages in parallel. The GitHub
+release waits for the archives and both package publications.
 
 ## Architecture
 
@@ -390,7 +271,7 @@ Several command families were originally developed inside this repository while 
 
 These suites must not be reintroduced into `Icod.CoreUtils` merely to share implementation code. Cross-repository reuse belongs behind a published neutral package or a public interoperability format.
 
-For the full architecture record, see [Icod.CoreUtils-Architecture-and-Migration.md](Icod.CoreUtils-Architecture-and-Migration.md).
+For the full architecture record, see [Icod.CoreUtils-Architecture-and-Migration.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/Icod.CoreUtils-Architecture-and-Migration.md).
 
 ## Repository layout
 
@@ -514,12 +395,12 @@ The root of the repository contains the durable engineering records used during 
 
 The most useful entry points are:
 
-- [Icod.CoreUtils-Audit-and-Refactor-Roadmap.md](Icod.CoreUtils-Audit-and-Refactor-Roadmap.md) — detailed implementation, audit, and completion roadmap.
-- [Icod.CoreUtils-Upstream-Version-Ledger.md](Icod.CoreUtils-Upstream-Version-Ledger.md) — authoritative upstream specification pins.
-- [Icod.CoreUtils-Architecture-and-Migration.md](Icod.CoreUtils-Architecture-and-Migration.md) — final repository/package ownership and architecture after Completion Gate G.
-- [Completion-Gate-G_Repository-Migration-Checklist-and-Roadmap.md](Completion-Gate-G_Repository-Migration-Checklist-and-Roadmap.md) — migration and extraction record.
-- [Icod.CoreUtils-G10B-Dependency-Audit.md](Icod.CoreUtils-G10B-Dependency-Audit.md) — cross-repository dependency and isolation audit.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — contribution, implementation, testing, and style requirements.
+- [Icod.CoreUtils-Audit-and-Refactor-Roadmap.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/Icod.CoreUtils-Audit-and-Refactor-Roadmap.md) — detailed implementation, audit, and completion roadmap.
+- [Icod.CoreUtils-Upstream-Version-Ledger.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/Icod.CoreUtils-Upstream-Version-Ledger.md) — authoritative upstream specification pins.
+- [Icod.CoreUtils-Architecture-and-Migration.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/Icod.CoreUtils-Architecture-and-Migration.md) — final repository/package ownership and architecture after Completion Gate G.
+- [Completion-Gate-G_Repository-Migration-Checklist-and-Roadmap.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/Completion-Gate-G_Repository-Migration-Checklist-and-Roadmap.md) — migration and extraction record.
+- [Icod.CoreUtils-G10B-Dependency-Audit.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/Icod.CoreUtils-G10B-Dependency-Audit.md) — cross-repository dependency and isolation audit.
+- [CONTRIBUTING.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/CONTRIBUTING.md) — contribution, implementation, testing, and style requirements.
 
 The roadmaps deliberately distinguish implemented behavior, local validation, three-runner CI validation, platform-limited behavior, and deliberately deferred work.
 
@@ -527,7 +408,7 @@ The roadmaps deliberately distinguish implemented behavior, local validation, th
 
 Contributions are welcome.
 
-Before making a substantive change, please read [CONTRIBUTING.md](CONTRIBUTING.md).
+Before making a substantive change, please read [CONTRIBUTING.md](https://github.com/uniblab/Icod.CoreUtils/blob/main/CONTRIBUTING.md).
 
 In particular:
 
@@ -540,18 +421,36 @@ In particular:
 - validate the complete solution before submitting a pull request;
 - keep platform limitations explicit and controlled.
 
-## License
-
-The repository-level distribution and `coreutils` router are licensed under the **GNU General Public License, version 3 or later**.
-
-See [LICENSE](LICENSE) for the full license text and consult individual project/file notices where additional licensing information applies.
-
-The managed implementation is copyright © 2026 Timothy J. Bruce and contributors.
-
-GNU, GNU Coreutils, GNU Gnulib, POSIX, Linux, Windows, macOS, and other names referenced by this project belong to their respective projects and owners. They are referenced for compatibility, interoperability, and specification purposes.
-
 ## Acknowledgements
 
-This project exists because of the decades of work represented by GNU Coreutils, GNU Gnulib, POSIX, the Unix tradition, the .NET runtime and libraries, and the maintainers of the operating systems on which these tools run.
+[Ken Thompson](https://en.wikipedia.org/wiki/Ken_Thompson) and
+[Dennis Ritchie](https://en.wikipedia.org/wiki/Dennis_Ritchie) developed Unix
+with their colleagues at Bell Labs. [Doug McIlroy](https://en.wikipedia.org/wiki/Douglas_McIlroy)
+championed [Unix pipes](https://www.nokia.com/bell-labs/about/dennis-m-ritchie/hist.html),
+which let commands such as `seq` and `tail` work together.
 
-The objective of `Icod.CoreUtils` is not to hide those origins, but to preserve the familiar command-line contracts while making them available through a modern managed, cross-platform implementation.
+In 2002, the GNU project [combined Fileutils, Shellutils and Textutils](https://github.com/coreutils/coreutils/blob/master/README-package-renamed-to-coreutils)
+into GNU Coreutils. We thank the authors and maintainers of all four projects
+for the commands, manuals and tests that guide this implementation.
+
+We also thank the contributors to GNU Gnulib, POSIX, net-tools, .NET and
+the operating systems on which these commands run.
+
+## Authors
+
+Managed .NET implementation by Timothy J. Bruce <uniblab@hotmail.com>.
+
+## Copyright
+
+Copyright (c) 2026 Timothy J. Bruce
+
+The original Unix and GNU programs remain the work of their respective
+authors and copyright holders. Project names and trademarks belong to
+their respective owners.
+
+## License
+
+The `Icod.CoreUtils` distribution and `coreutils` router are licensed under the
+[GNU General Public License, version 3 or later](https://github.com/uniblab/Icod.CoreUtils/blob/main/LICENSE)
+(`GPL-3.0-or-later`). See individual project and source file notices for
+additional terms.
