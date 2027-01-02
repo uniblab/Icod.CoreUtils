@@ -60,6 +60,10 @@ public sealed class RepositoryBoundaryTests {
 			GetPackageVersion( project, "Icod.CommandFramework" )
 		);
 		Assert.Equal(
+			"$(IcodExpressionsVersion)",
+			GetPackageVersion( project, "Icod.Expressions" )
+		);
+		Assert.Equal(
 			"1.1.0",
 			GetPackageVersion( project, "Icod.Path" )
 		);
@@ -70,6 +74,14 @@ public sealed class RepositoryBoundaryTests {
 		Assert.Null(
 			GetPackageVersion( project, "Icod.CoreUtils.Shared" )
 		);
+	}
+
+	/// <summary>Checks the engine linked by the compiled Shared library, including generated code.</summary>
+	[Fact]
+	public void SharedUsesIcodExpressionsForRegularExpressions() {
+		var references = typeof( SharedUtils ).Assembly.GetReferencedAssemblies();
+		Assert.Contains( references, static assembly => assembly.Name == "Icod.Expressions" );
+		Assert.DoesNotContain( references, static assembly => assembly.Name == "System.Text.RegularExpressions" );
 	}
 
 	/// <summary>Verifies that no project in the co-resident repository consumes Coreutils Shared as a package.</summary>

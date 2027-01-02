@@ -545,7 +545,7 @@ Add secure, exclusive file and directory creation, template validation, `TMPDIR`
   * [x] explicit documentation of differences from `System.Text.RegularExpressions`;
   * [x] injectable and testable matching providers.
 
-This gate prevents `expr` from introducing an isolated regular-expression implementation. The same foundation remains the Coreutils basis for `csplit` and is a candidate for eventual extraction into `Icod.CommandFramework` for reuse by `Icod.Grep`, `Icod.LineEditor.Sed`, and `Icod.LineEditor.Ed`.
+As of `2.0.0-alpha.1`, `expr`, `csplit`, `nl`, `ptx`, `tac` and the Shared line splitter use `Icod.Expressions` 1.0.1. The date parser and `numfmt` read their fixed syntax directly. This removes the remaining uses of the .NET regular-expression engine from Coreutils production code.
 
 ### Batch 16 — Expression language (1 tool)
 

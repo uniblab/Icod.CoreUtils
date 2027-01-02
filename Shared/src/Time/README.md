@@ -18,6 +18,14 @@ The retained production types are:
 - `GnuDateParser`
 - `GnuDateFormatter`
 
+## Date operands
+
+`date` and `touch` share the same parser. It reads a quoted `TZ` prefix,
+relative weekdays such as `next Fri`, and signed amounts such as `+2hours`
+or `1 week ago` directly. Calendar dates with a trailing `Z`, `+HHMM`,
+`-HHMM`, `+HH:MM` or `-HH:MM` retain their explicit offset. The platform
+date and time-zone APIs validate calendar values and zone identifiers.
+
 ## Neutral timing ownership
 
 Cross-suite monotonic timing and scheduling are owned by `Icod.Timing`,

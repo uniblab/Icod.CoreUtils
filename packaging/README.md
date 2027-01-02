@@ -60,7 +60,7 @@ manifest must select the root `README.md`, whose bytes must match the file
 shown on GitHub. The router's own `coreutils/README.md` is a separate command
 manual. The tool payload must contain `Icod.Expressions.dll`. Its resolved
 version in `coreutils.deps.json` must match `IcodExpressionsVersion` in
-`Directory.Build.props`, which all five regex consumers share.
+`Directory.Build.props`, which the five commands and the Shared library use.
 
 ### `VerifyDistribution.ps1`
 

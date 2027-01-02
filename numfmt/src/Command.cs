@@ -4,12 +4,11 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CoreUtils.Shared.Numerics;
 
 /// <summary>Implements <c>numfmt [OPTION]... [NUMBER]...</c>.</summary>
-public static partial class Command {
+public static class Command {
 	private const string VersionText = "numfmt (Icod.CoreUtils) 1.0";
 	private static readonly char[] ScaleSuffixes = [ 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y', 'R', 'Q' ];
 
@@ -321,27 +320,44 @@ public static partial class Command {
 		format = null;
 		error = null;
 		if ( null == text ) { error = "option '--format' requires an argument"; return false; }
-		var matches = PercentDirectiveRegex().Matches( text );
-		if ( 1 != matches.Count ) { error = "format must contain exactly one %f directive"; return false; }
-		var match = matches[ 0 ];
-		var escapedPercentCount = 0;
-		for ( var index = 0; index < text.Length - 1; index++ ) { if ( '%' == text[ index ] && '%' == text[ index + 1 ] ) { escapedPercentCount++; index++; } }
-		var unescaped = text.Count( character => '%' == character ) - escapedPercentCount * 2;
-		if ( 1 != unescaped ) { error = "format must contain exactly one %f directive"; return false; }
-		var flags = match.Groups[ "flags" ].Value;
-		int? width = null;
-		if ( match.Groups[ "width" ].Success ) {
-			if ( !int.TryParse( match.Groups[ "width" ].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedWidth ) || 10000 < parsedWidth ) { error = "format width is too large"; return false; }
-			width = parsedWidth;
+		const string invalidFormat = "format must contain exactly one %f directive";
+		var directive = FindUnescapedPercent( text, 0 );
+		if ( directive < 0 || FindUnescapedPercent( text, directive + 1 ) >= 0 ) {
+			error = invalidFormat;
+			return false;
 		}
-		int? precision = null;
-		if ( match.Groups[ "precision" ].Success ) {
-			if ( !int.TryParse( match.Groups[ "precision" ].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPrecision ) || 10000 < parsedPrecision ) { error = "format precision is too large"; return false; }
-			precision = parsedPrecision;
+
+		var index = directive + 1;
+		while ( index < text.Length && text[ index ] is '-' or '0' or '\'' ) {
+			index++;
+		}
+		var flags = text.AsSpan( directive + 1, index - directive - 1 );
+		var widthDigits = ReadDigits( text, ref index );
+		ReadOnlySpan<char> precisionDigits = default;
+		if ( index < text.Length && '.' == text[ index ] ) {
+			index++;
+			precisionDigits = ReadDigits( text, ref index );
+			if ( precisionDigits.IsEmpty ) {
+				error = invalidFormat;
+				return false;
+			}
+		}
+		if ( index == text.Length || 'f' != text[ index ] ) {
+			error = invalidFormat;
+			return false;
+		}
+
+		if ( !TryParseFormatSize( widthDigits, out var width ) ) {
+			error = "format width is too large";
+			return false;
+		}
+		if ( !TryParseFormatSize( precisionDigits, out var precision ) ) {
+			error = "format precision is too large";
+			return false;
 		}
 		format = new NumberFormat(
-			text.Substring( 0, match.Index ).Replace( "%%", "%", StringComparison.Ordinal ),
-			text.Substring( match.Index + match.Length ).Replace( "%%", "%", StringComparison.Ordinal ),
+			text[ ..directive ].Replace( "%%", "%", StringComparison.Ordinal ),
+			text[ ( index + 1 ).. ].Replace( "%%", "%", StringComparison.Ordinal ),
 			flags.Contains( '-' ),
 			flags.Contains( '0' ),
 			flags.Contains( '\'' ),
@@ -351,8 +367,38 @@ public static partial class Command {
 		return true;
 	}
 
-	[GeneratedRegex( @"%(?<flags>[-0']*)(?<width>\d+)?(?:\.(?<precision>\d+))?f", RegexOptions.CultureInvariant )]
-	private static partial Regex PercentDirectiveRegex();
+	private static int FindUnescapedPercent( string text, int start ) {
+		for ( var index = start; index < text.Length; index++ ) {
+			if ( '%' != text[ index ] ) {
+				continue;
+			}
+			if ( index + 1 == text.Length || '%' != text[ index + 1 ] ) {
+				return index;
+			}
+			index++;
+		}
+		return -1;
+	}
+
+	private static ReadOnlySpan<char> ReadDigits( string text, scoped ref int index ) {
+		var start = index;
+		while ( index < text.Length && char.IsDigit( text[ index ] ) ) {
+			index++;
+		}
+		return text.AsSpan( start, index - start );
+	}
+
+	private static bool TryParseFormatSize( ReadOnlySpan<char> digits, out int? size ) {
+		size = null;
+		if ( digits.IsEmpty ) {
+			return true;
+		}
+		if ( !int.TryParse( digits, NumberStyles.None, CultureInfo.InvariantCulture, out var value ) || value > 10000 ) {
+			return false;
+		}
+		size = value;
+		return true;
+	}
 
 	private static bool TryParseScale( string? text, bool allowAuto, out ScaleMode mode ) {
 		mode = text switch {
@@ -488,31 +534,43 @@ public static partial class Command {
 			}
 			return ( string.Join( delimiter, fields ), failed );
 		}
-		var matches = NonWhitespaceRegex().Matches( record );
-		if ( 0 == matches.Count ) { return ( record, false ); }
-		var builder = new StringBuilder( record.Length );
+
+		StringBuilder? builder = null;
 		var cursor = 0;
+		var copyFrom = 0;
+		var field = 0;
 		var anyFailed = false;
-		for ( var index = 0; index < matches.Count; index++ ) {
-			var match = matches[ index ];
-			builder.Append( record.AsSpan( cursor, match.Index - cursor ) );
-			if ( IsSelected( index + 1, options.Fields ) ) {
-				var result = await ConvertTokenAsync( match.Value, options, context ).ConfigureAwait( false );
-				var value = result.Text;
-				if ( !options.Padding.HasValue && null == options.Format && value.Length < match.Length ) { value = value.PadLeft( match.Length ); }
-				builder.Append( value );
-				anyFailed |= result.Failed;
-			} else {
-				builder.Append( match.Value );
+		while ( cursor < record.Length ) {
+			if ( char.IsWhiteSpace( record[ cursor ] ) ) {
+				cursor++;
+				continue;
 			}
-			cursor = match.Index + match.Length;
+
+			var start = cursor;
+			while ( cursor < record.Length && !char.IsWhiteSpace( record[ cursor ] ) ) {
+				cursor++;
+			}
+			field++;
+			if ( !IsSelected( field, options.Fields ) ) {
+				continue;
+			}
+
+			var result = await ConvertTokenAsync( record[ start..cursor ], options, context ).ConfigureAwait( false );
+			anyFailed |= result.Failed;
+			builder ??= new StringBuilder( record.Length );
+			builder.Append( record, copyFrom, start - copyFrom );
+			if ( !options.Padding.HasValue && null == options.Format && result.Text.Length < cursor - start ) {
+				builder.Append( ' ', cursor - start - result.Text.Length );
+			}
+			builder.Append( result.Text );
+			copyFrom = cursor;
 		}
-		builder.Append( record.AsSpan( cursor ) );
+		if ( null == builder ) {
+			return ( record, false );
+		}
+		builder.Append( record.AsSpan( copyFrom ) );
 		return ( builder.ToString(), anyFailed );
 	}
-
-	[GeneratedRegex( @"\S+", RegexOptions.CultureInvariant )]
-	private static partial Regex NonWhitespaceRegex();
 
 	private static bool IsSelected( int field, IEnumerable<FieldRange> ranges ) {
 		return ranges.Any( range => range.Contains( field ) );

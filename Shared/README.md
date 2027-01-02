@@ -4,7 +4,8 @@
 
 ## External foundation dependencies
 
-- `Icod.CommandFramework` 2.2.1 owns neutral command infrastructure, general text/time mechanism, process and terminal mechanism, filesystem traversal and metadata, inode-pool observation, current-process creation-mask observation, host file-clone/reflink mechanism, and the immutable prepared-byte regular-expression input surface consumed by Coreutils.
+- `Icod.CommandFramework` 2.2.1 owns neutral command infrastructure, general text/time mechanism, process and terminal mechanism, filesystem traversal and metadata, inode-pool observation, current-process creation-mask observation, and host file-clone/reflink mechanism.
+- `Icod.Expressions` 1.0.1 provides the regular-expression engine. Shared uses the `Expressions` assembly alias to disambiguate types also present in `Icod.CommandFramework` 2.2.1.
 - `Icod.Path` 1.1.0 owns canonical and platform-aware pathname behavior used by the suite.
 - `Icod.Terminal` 0.3.0 provides the terminal foundation consumed by shared command infrastructure.
 
@@ -40,7 +41,7 @@ The contracted library retains the following command-family behavior:
 - `Ranges`: GNU positional range-list parsing and normalization.
 - `Text`: GNU tab-stop parsing policy. General byte/UTF-8 text units, display-width, and tab-stop value models are framework-owned.
 - `Time`: GNU date parsing/formatting and wall-clock mutation policy. Monotonic scheduling is framework-owned.
-- `SharedUtils`: compatibility surface for existing commands while focused APIs continue to replace legacy helpers.
+- `SharedUtils` retains compatibility helpers. `SplitByPatternOrLines` compiles a slash-delimited pattern once per enumeration as a GNU extended regular expression. Each matching line starts a segment. A match on the first line leaves the initial segment empty. An invalid pattern raises `ArgumentException` when enumeration begins. A numeric token splits once before the specified one-based line.
 
 ## Framework-owned filesystem mechanism
 

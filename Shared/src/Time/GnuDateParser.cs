@@ -20,7 +20,6 @@
 */
 
 using System.Globalization;
-using System.Text.RegularExpressions;
 
 namespace Icod.CoreUtils.Shared.Time;
 
@@ -41,7 +40,7 @@ public sealed record DateParseResult(
 /// <summary>
 /// Provides gnu date parser operations.
 /// </summary>
-public static partial class GnuDateParser
+public static class GnuDateParser
 {
     /// <summary>
     /// Performs the parse operation.
@@ -57,14 +56,14 @@ public static partial class GnuDateParser
 
         var text = input.Trim();
         var timeZone = defaultTimeZone;
-        var timeZoneMatch = TimeZonePrefixRegex().Match(text);
-        if (timeZoneMatch.Success)
+        var zoneEnd = FindTimeZoneEnd(text);
+        if (zoneEnd >= 0)
         {
-            var zoneName = timeZoneMatch.Groups[2].Value;
+            var zoneName = text[4..zoneEnd];
             try
             {
                 timeZone = TimeZoneInfo.FindSystemTimeZoneById(zoneName);
-                text = text[timeZoneMatch.Length..].TrimStart();
+                text = text[(zoneEnd + 1)..].TrimStart();
             }
             catch (TimeZoneNotFoundException)
             {
@@ -121,15 +120,12 @@ public static partial class GnuDateParser
                 return Success(AtLocalTime(zonedBase.Date.AddDays(1.0), timeZone), timeZone, "parsed tomorrow");
         }
 
-        var weekdayMatch = WeekdayRegex().Match(text);
-        if (weekdayMatch.Success
-            && TryParseWeekday(weekdayMatch.Groups[2].Value, out var weekday))
+        var next = text.StartsWith("next", StringComparison.OrdinalIgnoreCase);
+        if (text.Length > 5 && Char.IsWhiteSpace(text[4])
+            && (next || text.StartsWith("last", StringComparison.OrdinalIgnoreCase))
+            && TryParseWeekday(text[5..].TrimStart(), out var weekday))
         {
-            var direction = String.Equals(
-                weekdayMatch.Groups[1].Value,
-                "next",
-                StringComparison.OrdinalIgnoreCase
-            ) ? 1 : -1;
+            var direction = next ? 1 : -1;
             var date = zonedBase.Date;
             do
             {
@@ -140,33 +136,22 @@ public static partial class GnuDateParser
             return Success(AtLocalTime(date, timeZone), timeZone, "parsed relative weekday");
         }
 
-        var relativeMatch = RelativeRegex().Match(text);
-        if (relativeMatch.Success
-            && Int32.TryParse(
-                relativeMatch.Groups[1].Value,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var amount))
+        try
         {
-            if (relativeMatch.Groups[3].Success)
+            if (ParseRelative(text, zonedBase) is DateTimeOffset relative)
             {
-                amount = -amount;
-            }
-
-            try
-            {
-                var value = ApplyRelative(zonedBase, amount, relativeMatch.Groups[2].Value);
-                return Success(value, timeZone, "parsed relative date expression");
-            }
-            catch (ArgumentOutOfRangeException)
-            {
-                return Failure(baseTime, timeZone, "relative date is outside the supported range");
+                return Success(relative, timeZone, "parsed relative date expression");
             }
         }
+        catch (ArgumentOutOfRangeException)
+        {
+            return Failure(baseTime, timeZone, "relative date is outside the supported range");
+        }
 
+        var hasExplicitOffset = HasExplicitOffset(text);
         foreach (var culture in new[] { CultureInfo.CurrentCulture, CultureInfo.InvariantCulture })
         {
-            if (HasExplicitOffset(text)
+            if (hasExplicitOffset
                 && DateTimeOffset.TryParse(
                     text,
                     culture,
@@ -190,21 +175,52 @@ public static partial class GnuDateParser
         return Failure(baseTime, timeZone, "unrecognized date expression");
     }
 
-    private static DateTimeOffset ApplyRelative(
-        DateTimeOffset value,
-        int amount,
-        string unit
-    ) => unit.ToLowerInvariant() switch
+    private static int FindTimeZoneEnd(string text)
     {
-        "second" or "seconds" => value.AddSeconds(amount),
-        "minute" or "minutes" => value.AddMinutes(amount),
-        "hour" or "hours" => value.AddHours(amount),
-        "day" or "days" => value.AddDays(amount),
-        "week" or "weeks" => value.AddDays(checked(amount * 7.0)),
-        "month" or "months" => value.AddMonths(amount),
-        "year" or "years" => value.AddYears(amount),
-        _ => value,
-    };
+        if (text.Length < 5 || !text.StartsWith("TZ=", StringComparison.Ordinal)
+            || text[3] is not ('\'' or '"'))
+        {
+            return -1;
+        }
+
+        var end = text.IndexOf(text[3], 4);
+        return end < 0 || text.AsSpan(4, end - 4).Contains('\n') ? -1 : end;
+    }
+
+    private static DateTimeOffset? ParseRelative(string text, DateTimeOffset value)
+    {
+        var index = text[0] is '+' or '-' ? 1 : 0;
+        while (index < text.Length && Char.IsAsciiDigit(text[index]))
+        {
+            index++;
+        }
+
+        if (!Int32.TryParse(text.AsSpan(0, index), NumberStyles.AllowLeadingSign,
+            CultureInfo.InvariantCulture, out var amount))
+        {
+            return null;
+        }
+
+        var unit = text.AsSpan(index).TrimStart();
+        if (unit.Length > 3 && Char.IsWhiteSpace(unit[^4])
+            && unit.EndsWith("ago", StringComparison.OrdinalIgnoreCase))
+        {
+            amount = -amount;
+            unit = unit[..^3].TrimEnd();
+        }
+
+        return unit.ToString().ToLowerInvariant() switch
+        {
+            "second" or "seconds" => value.AddSeconds(amount),
+            "minute" or "minutes" => value.AddMinutes(amount),
+            "hour" or "hours" => value.AddHours(amount),
+            "day" or "days" => value.AddDays(amount),
+            "week" or "weeks" => value.AddDays(amount * 7.0),
+            "month" or "months" => value.AddMonths(amount),
+            "year" or "years" => value.AddYears(amount),
+            _ => null,
+        };
+    }
 
     private static DateTimeOffset AtLocalTime(DateTime dateTime, TimeZoneInfo timeZone)
     {
@@ -225,8 +241,16 @@ public static partial class GnuDateParser
             return true;
         }
 
-        var match = ExplicitOffsetRegex().Match(value);
-        return match.Success;
+        var length = value.Length >= 3 && value[^3] == ':' ? 6 : 5;
+        if (value.Length < length)
+        {
+            return false;
+        }
+
+        var offset = value.AsSpan(value.Length - length);
+        return (offset[0] is '+' or '-')
+            && Char.IsDigit(offset[1]) && Char.IsDigit(offset[2])
+            && Char.IsDigit(offset[^2]) && Char.IsDigit(offset[^1]);
     }
 
     private static bool TryParseWeekday(string value, out DayOfWeek day)
@@ -261,16 +285,4 @@ public static partial class GnuDateParser
         TimeZoneInfo timeZone,
         string diagnostic
     ) => new(false, value, timeZone, diagnostic);
-
-    [GeneratedRegex("[+-]\\d{2}:?\\d{2}$", RegexOptions.CultureInvariant)]
-    private static partial Regex ExplicitOffsetRegex();
-
-    [GeneratedRegex("^TZ=(['\"])(.*?)\\1\\s*", RegexOptions.CultureInvariant)]
-    private static partial Regex TimeZonePrefixRegex();
-
-    [GeneratedRegex("^(next|last)\\s+([A-Za-z]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex WeekdayRegex();
-
-    [GeneratedRegex("^([+-]?\\d+)\\s*(seconds?|minutes?|hours?|days?|weeks?|months?|years?)(?:\\s+(ago))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex RelativeRegex();
 }

@@ -32,6 +32,73 @@ public sealed class DateCommandTests
         Assert.Equal(String.Concat("2026-07-29", Environment.NewLine), relative.ToString());
     }
 
+    [Theory]
+    [InlineData("TZ='UTC' next\tFRI", "2026-07-31 00:00:00")]
+    [InlineData("TZ=\"UTC\"LaSt  Monday", "2026-07-20 00:00:00")]
+    [InlineData("+2hours", "2026-07-27 17:16:17")]
+    [InlineData("-2\u00a0Days\tAgO", "2026-07-29 15:16:17")]
+    [InlineData("1 week ago", "2026-07-20 15:16:17")]
+    [InlineData("1month", "2026-08-27 15:16:17")]
+    public async Task ParsesQuotedZonesAndRelativeDates(string operand, string expected)
+    {
+        var output = new StringWriter();
+        var status = await Tool.RunAsync(
+            ["--utc", String.Concat("--date=", operand), "+%F %T"],
+            Context(output),
+            new FakeClock()
+        );
+
+        Assert.Equal(0, status);
+        Assert.Equal(String.Concat(expected, Environment.NewLine), output.ToString());
+    }
+
+    [Theory]
+    [InlineData("+0230", 150)]
+    [InlineData("-02:30", -150)]
+    [InlineData("Z", 0)]
+    public void KeepsExplicitCalendarOffsets(string suffix, int minutes)
+    {
+        var parsed = GnuDateParser.Parse(
+            String.Concat("2026-07-27T15:16:17", suffix),
+            new FakeClock().UtcNow,
+            TimeZoneInfo.Utc
+        );
+
+        Assert.True(parsed.Success, parsed.Diagnostic);
+        Assert.Equal("parsed calendar date and time with explicit offset", parsed.Diagnostic);
+        Assert.Equal(TimeSpan.FromMinutes(minutes), parsed.Value.Offset);
+        Assert.Equal(15, parsed.Value.Hour);
+    }
+
+    [Theory]
+    [InlineData("TZ='UTC\" tomorrow")]
+    [InlineData("nextFriday")]
+    [InlineData("2 daysago")]
+    [InlineData("2 weekz")]
+    [InlineData("1 hour ago ago")]
+    public void RejectsMalformedDateOperands(string operand)
+    {
+        var parsed = GnuDateParser.Parse(operand, new FakeClock().UtcNow, TimeZoneInfo.Utc);
+        Assert.False(parsed.Success);
+        Assert.Equal("unrecognized date expression", parsed.Diagnostic);
+    }
+
+    [Fact]
+    public void OutOfRangeRelativeDateRetainsItsDiagnostic()
+    {
+        var parsed = GnuDateParser.Parse("2147483647 years", new FakeClock().UtcNow, TimeZoneInfo.Utc);
+        Assert.False(parsed.Success);
+        Assert.Equal("relative date is outside the supported range", parsed.Diagnostic);
+    }
+
+    [Fact]
+    public void UnknownQuotedZoneRetainsItsDiagnostic()
+    {
+        var parsed = GnuDateParser.Parse("TZ='Unknown/Zone' now", new FakeClock().UtcNow, TimeZoneInfo.Utc);
+        Assert.False(parsed.Success);
+        Assert.Equal("unknown time zone: Unknown/Zone", parsed.Diagnostic);
+    }
+
     [Fact]
     public async Task ReadsDateExpressionsFromStandardInput()
     {

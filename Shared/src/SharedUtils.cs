@@ -19,13 +19,13 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+extern alias Expressions;
+
 namespace Icod.CoreUtils.Shared;
 
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Text;
-using System.Text.RegularExpressions;
+using Expressions::Icod.CommandFramework.RegularExpressions;
 
 /// <summary>
 /// Shared helpers used by utilities.
@@ -113,7 +113,10 @@ public static class SharedUtils {
 		return dict;
 	}
 
-	/// <summary>Splits an in-memory line array at a regular-expression or numeric token.</summary>
+	/// <summary>Splits before each line matching a slash-delimited GNU extended expression or at a one-based line number.</summary>
+	/// <remarks>A match on the first line produces an empty initial segment. Matching lines begin the next segment.</remarks>
+	/// <exception cref="ArgumentException">The slash-delimited pattern is invalid.</exception>
+	/// <exception cref="InvalidOperationException">The expression engine could not complete a search.</exception>
 	public static IEnumerable<string[]> SplitByPatternOrLines( string[] allLines, string token ) {
 		if ( string.IsNullOrEmpty( token ) ) {
 			yield return allLines;
@@ -121,11 +124,26 @@ public static class SharedUtils {
 		}
 
 		if ( token.Length >= 2 && token[ 0 ] == '/' && token[ ^1 ] == '/' ) {
-			var pattern = token[ 1..^1 ];
-			var rx = new Regex( pattern );
+			var compiled = GnuExtendedRegularExpressionProvider.Default.Compile(
+				token[ 1..^1 ],
+				RegularExpressionOptions.GnuExtendedCompatibility
+			);
+			if ( !compiled.IsSuccess || null == compiled.Expression ) {
+				throw new ArgumentException(
+					compiled.Diagnostic?.Message ?? "invalid regular expression",
+					nameof( token )
+				);
+			}
+
 			var start = 0;
 			for ( var i = 0; i < allLines.Length; i++ ) {
-				if ( rx.IsMatch( allLines[ i ] ) ) {
+				var result = compiled.Expression.Match( allLines[ i ] );
+				if ( !result.IsSuccess ) {
+					throw new InvalidOperationException(
+						result.Diagnostic?.Message ?? "regular-expression matching failed"
+					);
+				}
+				if ( result.IsMatch ) {
 					var segment = new string[ i - start ];
 					Array.Copy( allLines, start, segment, 0, segment.Length );
 					yield return segment;
