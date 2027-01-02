@@ -17,6 +17,18 @@ numfmt [OPTION]... < INPUT
 
 The implementation is managed and platform-neutral. Windows, Linux, and macOS are the required validation platforms; BSD-family behavior is best effort and should be identical except where host locale data differs.
 
+## FIELDS AND FORMATS
+
+Without a delimiter, `numfmt` counts runs of non-whitespace characters as
+fields. It preserves the original whitespace, including tabs and Unicode
+spaces, and copies unselected fields unchanged. When a conversion shortens
+a field, `numfmt` pads it on the left unless you specify padding or a format.
+
+`--format` accepts one `%f` directive with optional flags (`-`, `0`, `'`),
+width and precision. Use `%%` for a literal percent sign. For example,
+`numfmt --format='%%%06.1f%%' 12.34` prints `%0012.4%` with the default
+rounding mode.
+
 ## PATHNAME GLOBBING
 
 `numfmt` does not perform `Icod.CommandFramework` pathname glob expansion. Its operands are numeric data and formatting controls rather than pathname selectors, so `*`, `?`, and `**` are not interpreted as pathname patterns by `numfmt`. An invoking shell or other caller may still expand arguments before the program receives them.

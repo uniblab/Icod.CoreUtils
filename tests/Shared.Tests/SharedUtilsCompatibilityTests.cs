@@ -46,6 +46,47 @@ public sealed class SharedUtilsCompatibilityTests {
 	}
 
 	[Fact]
+	public void SplitByExtendedPatternStartsEachSegmentAtTheMatchingLine() {
+		var segments = SharedUtils.SplitByPatternOrLines(
+			[ "HEAD1", "ITEM2", "ignored", "HEAD3" ],
+			"/^(HEAD|ITEM)[[:digit:]]+$/"
+		);
+
+		Assert.Collection(
+			segments,
+			first => Assert.Empty( first ),
+			second => Assert.Equal( new[] { "HEAD1" }, second ),
+			third => Assert.Equal( new[] { "ITEM2", "ignored" }, third ),
+			last => Assert.Equal( new[] { "HEAD3" }, last )
+		);
+	}
+
+	[Fact]
+	public void EmptyPatternSplitsBeforeEveryLine() {
+		var segments = SharedUtils.SplitByPatternOrLines( [ "one", "" ], "//" );
+		Assert.Collection(
+			segments,
+			first => Assert.Empty( first ),
+			second => Assert.Equal( new[] { "one" }, second ),
+			last => Assert.Equal( new[] { "" }, last )
+		);
+	}
+
+	[Theory]
+	[InlineData( "" )]
+	[InlineData( "/missing/" )]
+	public void SplitWithoutABoundaryKeepsAllLinesTogether( string token ) {
+		string[] lines = [ "a", "b" ];
+		Assert.Equal( lines, Assert.Single( SharedUtils.SplitByPatternOrLines( lines, token ) ) );
+	}
+
+	[Fact]
+	public void InvalidSplitPatternReportsTheToken() {
+		var segments = SharedUtils.SplitByPatternOrLines( [ "line" ], "/(/" );
+		Assert.Throws<ArgumentException>( "token", () => segments.ToArray() );
+	}
+
+	[Fact]
 	public void SplitByNumericLineRetainsLegacySegments() {
 		var result = SharedUtils.SplitByPatternOrLines(
 			new string[ 4 ] { "a", "b", "c", "d" },

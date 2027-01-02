@@ -5,6 +5,14 @@ using Icod.CommandFramework.Diagnostics;
 using Xunit;
 
 public sealed class NumFmtCommandTests {
+	[Fact]
+	public void NumberFormattingDoesNotDependOnDotNetRegex() {
+		Assert.DoesNotContain(
+			typeof( Command ).Assembly.GetReferencedAssemblies(),
+			static assembly => assembly.Name == "System.Text.RegularExpressions"
+		);
+	}
+
 	[Theory]
 	[InlineData( "--to=si", "1000", "1.0k" )]
 	[InlineData( "--to=iec", "2048", "2.0K" )]
@@ -34,6 +42,23 @@ public sealed class NumFmtCommandTests {
 	public async Task FieldRangesSelectMultipleColumns() {
 		var result = await RunAsync( [ "--field=2-3", "--to=si" ], "x 1000 2000 y\n" );
 		Assert.Equal( string.Concat( "x 1.0k 2.0k y", Environment.NewLine ), result.Output );
+	}
+
+	[Fact]
+	public async Task WhitespaceFieldsPreserveSeparatorsAndOriginalFieldWidths() {
+		var result = await RunAsync(
+			[ "--field=2-3", "--to=si" ],
+			" \tx\u00a0\u00a01000000\t 2000\u2003y  "
+		);
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( " \tx\u00a0\u00a0   1.0M\t 2.0k\u2003y  ", result.Output );
+	}
+
+	[Fact]
+	public async Task EmptyAndWhitespaceOnlyNulRecordsPassThrough() {
+		var result = await RunAsync( [ "-z", "--to=si" ], "\0 \t\u00a0\0 1000\0" );
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( "\0 \t\u00a0\0 1.0k\0", result.Output );
 	}
 
 	[Fact]
@@ -103,6 +128,40 @@ public sealed class NumFmtCommandTests {
 	public async Task CustomFormatSupportsPrefixWidthPrecisionAndSuffix() {
 		var result = await RunAsync( [ "--format=[%06.1f]", "12.34" ] );
 		Assert.Equal( string.Concat( "[0012.4]", Environment.NewLine ), result.Output );
+	}
+
+	[Fact]
+	public async Task ApostropheFlagGroupsWithTheCurrentSeparator() {
+		var result = await RunAsync( [ "--format=%'f", "1234" ] );
+		var separator = System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator;
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( string.Concat( "1", separator, "234", Environment.NewLine ), result.Output );
+	}
+
+	[Theory]
+	[InlineData( "%%%06.1f%%", "%0012.4%" )]
+	[InlineData( "%%f [%-6.1f]", "%f [12.4  ]" )]
+	[InlineData( "%.0f%%f", "13%f" )]
+	public async Task EscapedPercentSignsRemainLiteral( string format, string expected ) {
+		var result = await RunAsync( [ string.Concat( "--format=", format ), "12.34" ] );
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( string.Concat( expected, Environment.NewLine ), result.Output );
+	}
+
+	[Theory]
+	[InlineData( "%%f", "exactly one %f" )]
+	[InlineData( "%f %f", "exactly one %f" )]
+	[InlineData( "%f%", "exactly one %f" )]
+	[InlineData( "%.f", "exactly one %f" )]
+	[InlineData( "%d", "exactly one %f" )]
+	[InlineData( "%10001f", "width is too large" )]
+	[InlineData( "%.10001f", "precision is too large" )]
+	[InlineData( "%999999999999f", "width is too large" )]
+	public async Task MalformedFormatsFailBeforeConversion( string format, string diagnostic ) {
+		var result = await RunAsync( [ string.Concat( "--format=", format ), "12" ] );
+		Assert.Equal( 1, result.Status );
+		Assert.Empty( result.Output );
+		Assert.Contains( diagnostic, result.Error );
 	}
 
 	[Fact]

@@ -42,6 +42,11 @@ prerelease from a local build, use the installation command under
 [Icod.Expressions 1.0.1](https://www.nuget.org/packages/Icod.Expressions/1.0.1).
 Their command-line options are unchanged.
 
+**In-process callers of `SharedUtils.SplitByPatternOrLines`** can use GNU
+extended regular expressions between slashes. For example, `/^[[:digit:]]+$/`
+starts a segment at each line of digits. Rewrite .NET-specific patterns
+in GNU extended syntax. Numeric line numbers retain their existing behavior.
+
 **In-process callers of `expr`** must rebuild if they use the
 `Command.RunAsync` overload that accepts a regular expression provider.
 The provider interface now comes from `Icod.Expressions`. See the

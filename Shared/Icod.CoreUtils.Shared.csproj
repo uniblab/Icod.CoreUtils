@@ -82,6 +82,8 @@
 	</ItemGroup>
 	<ItemGroup>
 		<PackageReference Include="Icod.CommandFramework" Version="2.2.1" />
+		<!-- CommandFramework 2.2.1 exposes overlapping types. Keep the alias local and flow runtime assets. -->
+		<PackageReference Include="Icod.Expressions" Version="$(IcodExpressionsVersion)" Aliases="Expressions" PrivateAssets="compile;contentfiles;build;analyzers" />
 		<PackageReference Include="Icod.Path" Version="1.1.0" />
 		<PackageReference Include="Icod.Terminal" Version="0.3.0" />
 	</ItemGroup>
