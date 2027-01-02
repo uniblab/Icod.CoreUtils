@@ -1,5 +1,7 @@
 namespace Icod.CoreUtils.DD;
 
+using Icod.CoreUtils.Shared.Text;
+
 /// <summary>
 /// Provides the fixed translation tables and ASCII case conversions used by <c>dd</c>.
 /// </summary>
@@ -105,12 +107,7 @@ internal static class DdConversions {
 		Span<byte> data
 	) {
 		for ( var index = 0; index < data.Length; index++ ) {
-			if (
-				(byte)'A' <= data[ index ]
-				&& data[ index ] <= (byte)'Z'
-			) {
-				data[ index ] = (byte)( data[ index ] + 32 );
-			}
+			data[ index ] = PosixByte.ToLower( data[ index ] );
 		}
 	}
 
@@ -122,12 +119,7 @@ internal static class DdConversions {
 		Span<byte> data
 	) {
 		for ( var index = 0; index < data.Length; index++ ) {
-			if (
-				(byte)'a' <= data[ index ]
-				&& data[ index ] <= (byte)'z'
-			) {
-				data[ index ] = (byte)( data[ index ] - 32 );
-			}
+			data[ index ] = PosixByte.ToUpper( data[ index ] );
 		}
 	}
 

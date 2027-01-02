@@ -5,6 +5,7 @@ namespace Icod.CoreUtils.Ptx;
 using System.Text;
 using Expressions::Icod.CommandFramework.RegularExpressions;
 using TextDecodingMode = Expressions::Icod.CommandFramework.Text.TextDecodingMode;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Provides byte-oriented keyword and context matching with the GNU Emacs engine in Icod.Expressions.</summary>
 internal sealed class PtxPatterns {
@@ -229,8 +230,8 @@ internal sealed class PtxPatterns {
 	) {
 		var length = Math.Min( left.Length, right.Length );
 		for ( var index = 0; index < length; index++ ) {
-			var leftByte = ignoreCase ? FoldAscii( left[ index ] ) : left[ index ];
-			var rightByte = ignoreCase ? FoldAscii( right[ index ] ) : right[ index ];
+			var leftByte = ignoreCase ? PosixByte.ToUpper( left[ index ] ) : left[ index ];
+			var rightByte = ignoreCase ? PosixByte.ToUpper( right[ index ] ) : right[ index ];
 			var difference = leftByte - rightByte;
 			if ( 0 != difference ) {
 				return difference;
@@ -274,10 +275,6 @@ internal sealed class PtxPatterns {
 			);
 		}
 	}
-
-	private static byte FoldAscii( byte value ) => value is >= (byte)'a' and <= (byte)'z'
-		? (byte)( value - ( (byte)'a' - (byte)'A' ) )
-		: value;
 }
 
 /// <summary>Compares occurrences by keyword while the Shared external-ordering engine preserves ties.</summary>

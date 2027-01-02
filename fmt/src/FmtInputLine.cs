@@ -2,6 +2,7 @@ namespace Icod.CoreUtils.Fmt;
 
 using System.Text;
 using Icod.CommandFramework.Text;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Contains one byte-oriented input line analyzed for paragraph selection and formatting.</summary>
 internal sealed class FmtInputLine {
@@ -82,7 +83,7 @@ internal sealed class FmtInputLine {
 		var index = 0;
 		var column = 0;
 		var hasTab = false;
-		while ( index < bytes.Length && IsAsciiBlank( bytes[index] ) ) {
+		while ( index < bytes.Length && PosixByte.IsBlank( bytes[index] ) ) {
 			hasTab |= (byte)'\t' == bytes[index];
 			column = AdvanceBlank( column, bytes[index] );
 			index++;
@@ -117,7 +118,7 @@ internal sealed class FmtInputLine {
 					false
 				);
 			}
-			while ( index < bytes.Length && IsAsciiBlank( bytes[index] ) ) {
+			while ( index < bytes.Length && PosixByte.IsBlank( bytes[index] ) ) {
 				hasTab |= (byte)'\t' == bytes[index];
 				column = AdvanceBlank( column, bytes[index] );
 				index++;
@@ -145,13 +146,13 @@ internal sealed class FmtInputLine {
 		var words = new List<FmtWord>();
 		while ( index < bytes.Length ) {
 			var start = index++;
-			while ( index < bytes.Length && !IsCWhitespace( bytes[index] ) ) {
+			while ( index < bytes.Length && !PosixByte.IsSpace( bytes[index] ) ) {
 				index++;
 			}
 			var wordBytes = bytes[start..index];
 			column = checked(column + wordBytes.Length);
 			var beforeSeparator = column;
-			while ( index < bytes.Length && IsAsciiBlank( bytes[index] ) ) {
+			while ( index < bytes.Length && PosixByte.IsBlank( bytes[index] ) ) {
 				hasTab |= (byte)'\t' == bytes[index];
 				column = AdvanceBlank( column, bytes[index] );
 				index++;
@@ -278,14 +279,7 @@ internal sealed class FmtInputLine {
 	}
 
 	private static bool EndsWithPunctuation( ReadOnlySpan<byte> bytes ) {
-		if ( 0 == bytes.Length ) {
-			return false;
-		}
-		var value = bytes[^1];
-		return value is >= 0x21 and <= 0x2F
-			or >= 0x3A and <= 0x40
-			or >= 0x5B and <= 0x60
-			or >= 0x7B and <= 0x7E;
+		return !bytes.IsEmpty && PosixByte.IsPunctuation( bytes[ ^1 ] );
 	}
 
 	private static bool EndsInSentencePunctuation( ReadOnlySpan<byte> bytes ) {
@@ -294,13 +288,5 @@ internal sealed class FmtInputLine {
 			index--;
 		}
 		return 0 <= index && bytes[index] is (byte)'.' or (byte)'?' or (byte)'!';
-	}
-
-	private static bool IsAsciiBlank( byte value ) {
-		return value is (byte)' ' or (byte)'\t';
-	}
-
-	private static bool IsCWhitespace( byte value ) {
-		return value is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\v' or (byte)'\f' or (byte)'\r';
 	}
 }

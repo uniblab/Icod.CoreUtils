@@ -1,7 +1,11 @@
+extern alias Expressions;
+
 namespace Icod.CoreUtils.Tr;
 
 using System.Text;
 using Icod.CoreUtils.Shared.Escapes;
+using Expressions::Icod.Expressions.Locales;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Contains the result of parsing one <c>tr</c> set expression.</summary>
 internal sealed class TrSetParseResult {
@@ -36,22 +40,6 @@ internal sealed class TrSetParseResult {
 /// <summary>Parses ranges, classes, equivalence classes, and repeats over Shared escape parsing.</summary>
 internal static class TrSetParser {
 	private const ulong MaximumRepeatCount = ulong.MaxValue - 1;
-
-	private static readonly IReadOnlyDictionary<string, TrCharacterClass> CharacterClasses =
-		new Dictionary<string, TrCharacterClass>( StringComparer.Ordinal ) {
-			["alnum"] = TrCharacterClass.Alnum,
-			["alpha"] = TrCharacterClass.Alpha,
-			["blank"] = TrCharacterClass.Blank,
-			["cntrl"] = TrCharacterClass.Cntrl,
-			["digit"] = TrCharacterClass.Digit,
-			["graph"] = TrCharacterClass.Graph,
-			["lower"] = TrCharacterClass.Lower,
-			["print"] = TrCharacterClass.Print,
-			["punct"] = TrCharacterClass.Punct,
-			["space"] = TrCharacterClass.Space,
-			["upper"] = TrCharacterClass.Upper,
-			["xdigit"] = TrCharacterClass.XDigit
-		};
 
 	/// <summary>Parses a complete set expression.</summary>
 	/// <param name="value">The managed command-line operand.</param>
@@ -118,8 +106,8 @@ internal static class TrSetParser {
 					return true;
 				}
 				var name = AsAscii( bytes, index + 2, close - index - 2, allowEscaped: true );
-				if ( null != name && CharacterClasses.TryGetValue( name, out var characterClass ) ) {
-					elements.Add( TrSetElement.Class( characterClass ) );
+				if ( null != name && Profiles.C.IsSupportedClass( name ) ) {
+					elements.Add( TrSetElement.Class( name ) );
 					index = close + 2;
 					return true;
 				}
@@ -285,7 +273,7 @@ internal static class TrSetParser {
 		(byte)'\r' => "\\r",
 		(byte)'\t' => "\\t",
 		(byte)'\v' => "\\v",
-		>= 32 and <= 126 => ((char)value).ToString(),
+		_ when PosixByte.IsPrintable( value ) => ((char)value).ToString(),
 		_ => string.Concat( "\\", Convert.ToString( value, 8 ).PadLeft( 3, '0' ) )
 	};
 }

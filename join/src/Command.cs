@@ -10,6 +10,7 @@ using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.Ordering;
 using Icod.CommandFramework.Records;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Implements GNU-compatible relational joining of two sorted record streams.</summary>
 public static class Command {
@@ -318,12 +319,7 @@ public static class Command {
 			options.SecondPath,
 			cancellationToken: context.CancellationToken
 		).ConfigureAwait( false );
-		var comparer = new JoinKeyComparer(
-			new ByteCollationComparer(
-				new SystemCollationProvider( resolution.Profile! )
-			),
-			options.IgnoreCase
-		);
+		var comparer = new JoinKeyComparer( resolution.Profile!, options.IgnoreCase );
 		await using var firstSource = InputSource.OpenBinary( InputOperand.Create( firstPath ), context );
 		await using var secondSource = InputSource.OpenBinary( InputOperand.Create( secondPath ), context );
 		using var firstReader = new ByteRecordReader( firstSource.BinaryStream!, options.RecordSeparator );
@@ -835,14 +831,14 @@ Join records of two sorted files on a common field.
 		if ( null == separator ) {
 			var index = 0;
 			while ( index < bytes.Length ) {
-				while ( index < bytes.Length && IsBlank( bytes[index] ) ) {
+				while ( index < bytes.Length && PosixByte.IsBlank( bytes[index] ) ) {
 					index++;
 				}
 				if ( bytes.Length <= index ) {
 					break;
 				}
 				var start = index;
-				while ( index < bytes.Length && !IsBlank( bytes[index] ) ) {
+				while ( index < bytes.Length && !PosixByte.IsBlank( bytes[index] ) ) {
 					index++;
 				}
 				result.Add( new FieldSlice( start, index - start ) );
@@ -866,21 +862,15 @@ Join records of two sorted files on a common field.
 		return result;
 	}
 
-	private static bool IsBlank( byte value ) => value is (byte)' ' or (byte)'\t';
-
 	private sealed class JoinKeyComparer : IComparer<ReadOnlyMemory<byte>> {
 		private readonly ByteCollationComparer myCollation;
-		private readonly bool myIgnoreCase;
 
-		/// <summary>Initializes a join-key comparer.</summary>
-		/// <param name="collation">The locale-aware byte collation comparer.</param>
-		/// <param name="ignoreCase">Whether ASCII case differences are ignored.</param>
-		public JoinKeyComparer(
-			ByteCollationComparer collation,
-			bool ignoreCase
-		) {
-			this.myCollation = collation;
-			this.myIgnoreCase = ignoreCase;
+		/// <summary>Uses C byte ordering for -i even when LC_COLLATE specifies a culture.</summary>
+		public JoinKeyComparer( CollationProfile profile, bool ignoreCase ) {
+			this.myCollation = new ByteCollationComparer(
+				new SystemCollationProvider( ignoreCase ? CollationProfile.CreateBytewise() : profile ),
+				ignoreCase
+			);
 		}
 
 		/// <summary>Compares two join keys.</summary>
@@ -897,34 +887,7 @@ Join records of two sorted files on a common field.
 			if ( right.IsEmpty ) {
 				return 1;
 			}
-			if ( !this.myIgnoreCase ) {
-				return this.myCollation.Compare( left, right );
-			}
-			var leftSpan = left.Span;
-			var rightSpan = right.Span;
-			var count = Math.Min( leftSpan.Length, rightSpan.Length );
-			for ( var index = 0; index < count; index++ ) {
-				var leftByte = FoldAscii( leftSpan[index] );
-				var rightByte = FoldAscii( rightSpan[index] );
-				if ( leftByte != rightByte ) {
-					return leftByte < rightByte ? -1 : 1;
-				}
-			}
-			return leftSpan.Length.CompareTo( rightSpan.Length );
-		}
-
-		int IComparer<ReadOnlyMemory<byte>>.Compare(
-			ReadOnlyMemory<byte> left,
-			ReadOnlyMemory<byte> right
-		) => this.Compare( left, right );
-
-		/// <summary>Folds an ASCII uppercase byte to lowercase.</summary>
-		/// <param name="value">The byte to fold.</param>
-		/// <returns>The folded byte.</returns>
-		public static byte FoldAscii( byte value ) {
-			return value is >= (byte)'A' and <= (byte)'Z'
-				? (byte)( value + ( (byte)'a' - (byte)'A' ) )
-				: value;
+			return this.myCollation.Compare( left, right );
 		}
 	}
 

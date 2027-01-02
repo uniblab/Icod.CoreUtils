@@ -5,6 +5,55 @@ using Xunit;
 
 /// <summary>Tests byte translation, set grammar, deletion, squeezing, diagnostics, and control paths.</summary>
 public sealed class CommandTests {
+	[Theory]
+	[InlineData( "alnum" )]
+	[InlineData( "alpha" )]
+	[InlineData( "blank" )]
+	[InlineData( "cntrl" )]
+	[InlineData( "digit" )]
+	[InlineData( "graph" )]
+	[InlineData( "lower" )]
+	[InlineData( "print" )]
+	[InlineData( "punct" )]
+	[InlineData( "space" )]
+	[InlineData( "upper" )]
+	[InlineData( "xdigit" )]
+	public async Task AsciiClassesCoverTheEntireByteDomain( string name ) {
+		var input = Enumerable.Range( 0, 256 ).Select( static value => (byte)value ).ToArray();
+		var expected = input.Where( value => !IsMember( (char)value ) ).ToArray();
+
+		var result = await RunAsync( [ "-Ad", $"[:{name}:]" ], input );
+
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Equal( expected, result.Output );
+
+		bool IsMember( char value ) => name switch {
+			"alnum" => char.IsAsciiLetterOrDigit( value ),
+			"alpha" => char.IsAsciiLetter( value ),
+			"blank" => value is ' ' or '\t',
+			"cntrl" => value < 32 || value == 127,
+			"digit" => char.IsAsciiDigit( value ),
+			"graph" => value is >= '!' and <= '~',
+			"lower" => char.IsAsciiLetterLower( value ),
+			"print" => value is >= ' ' and <= '~',
+			"punct" => value is >= '!' and <= '~' && !char.IsAsciiLetterOrDigit( value ),
+			"space" => value < 128 && char.IsWhiteSpace( value ),
+			"upper" => char.IsAsciiLetterUpper( value ),
+			"xdigit" => char.IsAsciiHexDigit( value ),
+			_ => throw new ArgumentOutOfRangeException( nameof( name ) )
+		};
+	}
+
+	[Fact]
+	public async Task AsciiCaseMappingsPreserveNonlettersAndHighBytes() {
+		var input = Enumerable.Range( 0, 256 ).Select( static value => (byte)value ).ToArray();
+		var upper = await RunAsync( [ "-A", "[:lower:]", "[:upper:]" ], input );
+		var lower = await RunAsync( [ "-A", "[:upper:]", "[:lower:]" ], input );
+
+		Assert.Equal( input.Select( static value => value < 128 ? (byte)char.ToUpperInvariant( (char)value ) : value ).ToArray(), upper.Output );
+		Assert.Equal( input.Select( static value => value < 128 ? (byte)char.ToLowerInvariant( (char)value ) : value ).ToArray(), lower.Output );
+	}
+
 	/// <summary>Verifies inclusive byte ranges and byte-preserving delimiter handling.</summary>
 	/// <returns>A task representing the test.</returns>
 	[Fact]

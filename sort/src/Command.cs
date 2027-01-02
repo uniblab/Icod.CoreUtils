@@ -13,6 +13,7 @@ using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 using Icod.CoreUtils.Shared.Ordering;
+using Icod.CoreUtils.Shared.Text;
 using Icod.CommandFramework.Records;
 using Icod.CommandFramework.Temporary;
 
@@ -512,7 +513,7 @@ public static class Command {
 		};
 		await using ( var input = new FileStream( spoolPath, inputOptions ) )
 		await using ( var output = new FileStream( outputPath, outputOptions ) ) {
-			await input.CopyToAsync( output, context.CancellationToken ).ConfigureAwait( false );
+			await StreamOperations.CopyAsync( input, output, cancellationToken: context.CancellationToken ).ConfigureAwait( false );
 			await output.FlushAsync( context.CancellationToken ).ConfigureAwait( false );
 		}
 		return CommandExitCodes.Success;
@@ -773,7 +774,7 @@ public static class Command {
 		var profile = resolution.Profile!;
 		var culture = profile.Culture ?? CultureInfo.InvariantCulture;
 		var isBytewise = profile.IsBytewise;
-		var localeName = FirstNonemptyLocaleName( lcAll, category, lang );
+		var localeName = Icod.CommandFramework.Text.TextLocaleEnvironment.Resolve( lcAll?.Trim(), category?.Trim(), lang?.Trim() ).Name;
 		if (
 			isBytewise
 			&& string.Equals( categoryVariable, "LC_CTYPE", StringComparison.Ordinal )
@@ -787,15 +788,6 @@ public static class Command {
 			culture = posixNumericCulture;
 		}
 		return new LocaleCategoryProfile( culture, isBytewise );
-	}
-
-	private static string? FirstNonemptyLocaleName( params string?[] values ) {
-		foreach ( var value in values ) {
-			if ( !string.IsNullOrWhiteSpace( value ) ) {
-				return value.Trim();
-			}
-		}
-		return null;
 	}
 
 	private static bool IsUtf8CLocale( string? value ) {
@@ -1480,9 +1472,9 @@ Other options:
 		return start;
 	}
 
-	private static bool IsBlank( byte value ) => value is 0x20 or 0x09;
+	private static bool IsBlank( byte value ) => PosixByte.IsBlank( value );
 
-	private static bool IsBlank( char value ) => value is ' ' or '\t';
+	private static bool IsBlank( char value ) => value <= byte.MaxValue && PosixByte.IsBlank( (byte)value );
 
 	private static string Transform(
 		string value,
@@ -1512,7 +1504,7 @@ Other options:
 		bool bytewise
 	) {
 		return bytewise
-			? value is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z'
+			? value <= byte.MaxValue && PosixByte.IsLetterOrDigit( (byte)value )
 			: char.IsLetterOrDigit( value );
 	}
 
@@ -1521,15 +1513,15 @@ Other options:
 		bool bytewise
 	) {
 		return bytewise
-			? value is >= ' ' and <= '~'
+			? value <= byte.MaxValue && PosixByte.IsPrintable( (byte)value )
 			: !char.IsControl( value );
 	}
 
 	private static string FoldAsciiCase( string value ) {
 		var characters = value.ToCharArray();
 		for ( var index = 0; index < characters.Length; index++ ) {
-			if ( characters[ index ] is >= 'a' and <= 'z' ) {
-				characters[ index ] = (char)( characters[ index ] - 'a' + 'A' );
+			if ( characters[ index ] <= byte.MaxValue ) {
+				characters[ index ] = (char)PosixByte.ToUpper( (byte)characters[ index ] );
 			}
 		}
 		return new string( characters );

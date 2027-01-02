@@ -2,6 +2,7 @@ namespace Icod.CoreUtils.Ptx;
 
 using System.Buffers;
 using System.Text;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Plans and writes GNU-compatible dumb, roff, and TeX output fields.</summary>
 internal sealed class PtxFormatter {
@@ -350,7 +351,7 @@ internal sealed class PtxFormatter {
 	) {
 		for ( var index = field.Start; index < field.End; index++ ) {
 			var value = source[ index ];
-			if ( PtxText.IsWhiteSpace( value ) ) {
+			if ( PosixByte.IsSpace( value ) ) {
 				WriteByte( destination, (byte)' ' );
 				continue;
 			}
@@ -384,14 +385,14 @@ internal sealed class PtxFormatter {
 	}
 
 	private static int SkipWhite( byte[] value, int index, int limit ) {
-		while ( index < limit && PtxText.IsWhiteSpace( value[ index ] ) ) {
+		while ( index < limit && PosixByte.IsSpace( value[ index ] ) ) {
 			index++;
 		}
 		return index;
 	}
 
 	private static int SkipWhiteBackwards( byte[] value, int index, int start ) {
-		while ( start < index && PtxText.IsWhiteSpace( value[ index - 1 ] ) ) {
+		while ( start < index && PosixByte.IsSpace( value[ index - 1 ] ) ) {
 			index--;
 		}
 		return index;

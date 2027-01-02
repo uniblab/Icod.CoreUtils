@@ -22,6 +22,7 @@
 namespace Icod.CoreUtils.Shared.Ordering;
 
 using System.Globalization;
+using Icod.CommandFramework.Text;
 
 /// <summary>Resolves collation profiles using POSIX locale-variable precedence.</summary>
 public static class CollationEnvironment {
@@ -76,6 +77,29 @@ public static class CollationEnvironment {
 			return CollationResolutionResult.Failed(
 				string.Concat( "unsupported collation locale: ", selected )
 			);
+		}
+	}
+
+	/// <summary>Resolves LC_CTYPE for byte comparisons and managed character case folding.</summary>
+	/// <remarks>C and POSIX select bytes. C with an encoding suffix uses invariant character comparisons.</remarks>
+	public static CollationProfile ResolveCharacterProfile() {
+		var lcAll = Environment.GetEnvironmentVariable( "LC_ALL" )?.Trim();
+		var lcCtype = Environment.GetEnvironmentVariable( "LC_CTYPE" )?.Trim();
+		var lang = Environment.GetEnvironmentVariable( "LANG" )?.Trim();
+		if ( FirstNonempty( lcAll, lcCtype, lang ) is null ) {
+			return CollationProfile.CreateCulture( CultureInfo.CurrentCulture );
+		}
+		var locale = TextLocaleEnvironment.Resolve( lcAll, lcCtype, lang );
+		if ( locale.DecodingMode == TextDecodingMode.Bytes ) {
+			return CollationProfile.CreateBytewise();
+		}
+		if ( IsBytewiseLocale( locale.Name ) ) {
+			return CollationProfile.CreateCulture( CultureInfo.InvariantCulture );
+		}
+		try {
+			return CollationProfile.CreateCulture( CultureInfo.GetCultureInfo( NormalizeCultureName( locale.Name ) ) );
+		} catch ( CultureNotFoundException exception ) {
+			throw new NotSupportedException( string.Concat( "unsupported character locale: ", locale.Name ), exception );
 		}
 	}
 
