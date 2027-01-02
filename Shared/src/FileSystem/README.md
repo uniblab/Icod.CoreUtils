@@ -2,6 +2,8 @@
 
 `Shared.FileSystem` contains the Coreutils-specific filesystem policy that remains after neutral host-filesystem mechanism moved to `Icod.CommandFramework`. Coreutils-local code now concentrates on GNU copy/move policy, ownership handling, mode parsing, and filesystem-usage reporting. Neutral durable-flush, sparse-allocation, file-clone, traversal, metadata, creation-mask observation, mutation, recursive-mutation, and transactional-replacement mechanisms are consumed from the published framework package.
 
+The `BackupControl` helper maps GNU control words for `cp`, `mv`, `ln` and `install` to framework backup modes. Only `install` accepts unambiguous prefixes and consults `VERSION_CONTROL` for a bare `--backup`. The framework validates the suffix and chooses the backup filename.
+
 The operations layer distinguishes operating-system API availability from the behavior of an individual filesystem or volume. Every operation therefore returns `PlatformOperationResult` rather than silently claiming unsupported semantics. The traversal layer yields caller-independent roots, entries, event phases, identities, boundaries, cycles, and structured errors. The metadata layer enriches those same identities with typed values whose availability is always explicit.
 
 ## Framework-owned root filesystem operations

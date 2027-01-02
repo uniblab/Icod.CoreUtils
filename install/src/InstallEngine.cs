@@ -1,6 +1,7 @@
 namespace Icod.CoreUtils.Install;
 
 using Icod.CommandFramework.FileSystem.Metadata;
+using Icod.CoreUtils.Shared.FileSystem;
 using Icod.CoreUtils.Shared.FileSystem.Modes;
 using FileCreationMask = Icod.CommandFramework.FileSystem.Modes.FileCreationMask;
 using PosixFileMode = Icod.CommandFramework.FileSystem.Modes.PosixFileMode;
@@ -280,13 +281,7 @@ internal sealed class InstallEngine {
 				destinationMetadata.EntryIdentity,
 				PathDereferenceMode.NoFollow
 			);
-		var backupPolicy = options.Backup
-			? new TransactionalReplacementBackupPolicy {
-				Mode = options.BackupMode,
-				SimpleSuffix = options.BackupSuffix,
-				Retention = TransactionalReplacementBackupRetention.RetainAfterSuccess
-			}
-			: TransactionalReplacementBackupPolicy.None;
+		var backupPolicy = BackupControl.CreatePolicy( options.BackupMode, options.BackupSuffix );
 		var artifact = new TransactionalReplacementArtifact(
 			Guid.NewGuid().ToString( "N" ),
 			plan.Destination,

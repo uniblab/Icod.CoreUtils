@@ -1,4 +1,5 @@
 using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.CoreUtils.Shared.FileSystem.Usage;
 
 namespace Icod.CoreUtils.Df;
@@ -75,8 +76,7 @@ public static class DfOptionParser {
 		var options = new DfOptions();
 		var parsed = Parser.Parse( arguments );
 		if ( !parsed.IsSuccess ) {
-			var diagnostic = OptionDiagnosticFormatter.Format( "df", parsed.Errors[ 0 ] );
-			throw new DfUsageException( diagnostic[ "df: ".Length.. ] );
+			throw new DfUsageException( SharedUtils.FormatOptionErrorDetail( "df", parsed.Errors[ 0 ] ) );
 		}
 		foreach ( var option in parsed.Options ) {
 			ApplyOption( options, option );

@@ -35,4 +35,27 @@ public sealed class CommandTests {
 		Assert.Contains( "DIR 01;34", output.ToString() );
 		Assert.Equal( string.Empty, error.ToString() );
 	}
+
+	[Fact]
+	public async Task LastClusteredShellFlagWinsAndStandardInputRemainsOpen() {
+		using var input = new StringReader( "DIR 01;34" + Environment.NewLine );
+		using var output = new StringWriter();
+		using var error = new StringWriter();
+
+		var status = await Command.RunAsync( [ "-bc", "--", "-" ], input, output, error );
+
+		Assert.Equal( 0, status );
+		Assert.StartsWith( "setenv LS_COLORS 'di=01;34'", output.ToString() );
+		Assert.Empty( error.ToString() );
+		Assert.Equal( -1, input.Peek() );
+	}
+
+	[Fact]
+	public async Task InvalidOptionReportsTheProgramNameOnce() {
+		using var error = new StringWriter();
+		var status = await Command.RunAsync( [ "--sh=no" ], TextReader.Null, TextWriter.Null, error );
+
+		Assert.Equal( 1, status );
+		Assert.StartsWith( "dircolors: option '--sh' does not allow an argument", error.ToString() );
+	}
 }

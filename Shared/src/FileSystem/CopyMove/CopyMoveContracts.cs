@@ -137,12 +137,9 @@ public sealed class CopyMoveOptions {
 		if ( !Enum.IsDefined( typeof( RecursiveSparseFilePolicy ), SparseFilePolicy ) ) throw new ArgumentOutOfRangeException( nameof( SparseFilePolicy ) );
 		if ( !Enum.IsDefined( typeof( CopyMoveReflinkPolicy ), ReflinkPolicy ) ) throw new ArgumentOutOfRangeException( nameof( ReflinkPolicy ) );
 		if ( !Enum.IsDefined( typeof( CopyMoveOverwriteMode ), OverwriteMode ) ) throw new ArgumentOutOfRangeException( nameof( OverwriteMode ) );
-		if ( !Enum.IsDefined( typeof( TransactionalReplacementBackupMode ), BackupMode ) ) throw new ArgumentOutOfRangeException( nameof( BackupMode ) );
+		BackupControl.CreatePolicy( BackupMode, BackupSuffix ).Validate();
 		if ( (MetadataFields & ~RecursiveMetadataFields.All) != 0 ) throw new ArgumentOutOfRangeException( nameof( MetadataFields ) );
 		if ( (RequiredMetadataFields & ~MetadataFields) != 0 ) throw new ArgumentException( "Required metadata fields must also be requested." );
-		if ( string.IsNullOrEmpty( BackupSuffix ) || BackupSuffix.IndexOfAny( new[] { System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar } ) >= 0 ) {
-			throw new ArgumentException( "The backup suffix must be one nonempty filename suffix.", nameof( BackupSuffix ) );
-		}
 		if ( CopyMoveOverwriteMode.Interactive == OverwriteMode && Prompt is null ) throw new ArgumentException( "Interactive overwrite mode requires a prompt callback.", nameof( Prompt ) );
 		if ( CopyAsHardLink && CopyAsSymbolicLink ) throw new ArgumentException( "Hard-link and symbolic-link copy modes are mutually exclusive." );
 		if ( CopyMoveOperationKind.Move == Operation && (CopyAsHardLink || CopyAsSymbolicLink) ) throw new ArgumentException( "Move operations cannot request link-copy modes." );

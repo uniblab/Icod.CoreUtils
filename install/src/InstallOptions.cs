@@ -30,10 +30,10 @@ internal sealed class InstallOptions {
 	public bool Compare { get; set; }
 	/// <summary>Gets or sets whether source access and modification times are preserved.</summary>
 	public bool PreserveTimestamps { get; set; }
-	/// <summary>Gets or sets whether a retained backup is requested.</summary>
-	public bool Backup { get; set; }
+	/// <summary>Gets whether a retained backup is requested.</summary>
+	public bool Backup => BackupMode != TransactionalReplacementBackupMode.None;
 	/// <summary>Gets or sets the backup naming mode.</summary>
-	public TransactionalReplacementBackupMode BackupMode { get; set; } = TransactionalReplacementBackupMode.Existing;
+	public TransactionalReplacementBackupMode BackupMode { get; set; } = TransactionalReplacementBackupMode.None;
 	/// <summary>Gets or sets the simple backup suffix.</summary>
 	public string BackupSuffix { get; set; } = Environment.GetEnvironmentVariable( "SIMPLE_BACKUP_SUFFIX" ) ?? "~";
 	/// <summary>Gets or sets whether actions are reported.</summary>

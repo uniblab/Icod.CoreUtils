@@ -490,13 +490,7 @@ public sealed class CopyMoveEngine {
 		var transactionOptions = new TransactionalReplacementOptions {
 			AtomicityPolicy = TransactionalReplacementAtomicityPolicy.PreferAtomic,
 			CommitPolicy = TransactionalReplacementCommitPolicy.StopAfterFailedUnit,
-			BackupPolicy = options.BackupMode == TransactionalReplacementBackupMode.None
-				? TransactionalReplacementBackupPolicy.None
-				: new TransactionalReplacementBackupPolicy {
-					Mode = options.BackupMode,
-					SimpleSuffix = options.BackupSuffix,
-					Retention = TransactionalReplacementBackupRetention.RetainAfterSuccess
-				},
+			BackupPolicy = BackupControl.CreatePolicy( options.BackupMode, options.BackupSuffix ),
 			RequireStagedDurability = true
 		};
 		await using var transaction = new TransactionalFileReplacementTransaction(

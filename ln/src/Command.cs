@@ -8,6 +8,8 @@ using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.FileSystem.Mutation;
 using Icod.CommandFramework.FileSystem.TransactionalReplacement;
 using Icod.CommandFramework.FileSystem.Traversal;
+using Icod.CoreUtils.Shared;
+using Icod.CoreUtils.Shared.FileSystem;
 
 /// <summary>Implements GNU <c>ln</c> over the shared single-path mutation provider.</summary>
 public static class Command {
@@ -320,8 +322,8 @@ public static class Command {
 		var parsed = Parser.Parse( args );
 		var operands = parsed.Operands;
 		if ( !parsed.IsSuccess ) {
-			var message = OptionDiagnosticFormatter.Format( "ln", parsed.Errors[ 0 ] );
-			return ( default!, operands, message[ "ln: ".Length.. ], false, false );
+			var message = SharedUtils.FormatOptionErrorDetail( "ln", parsed.Errors[ 0 ] );
+			return ( default!, operands, message, false, false );
 		}
 		if ( parsed.HasOption( "help" ) || parsed.HasOption( "version" ) ) {
 			return ( default!, operands, null, parsed.HasOption( "help" ), parsed.HasOption( "version" ) );
@@ -340,23 +342,11 @@ public static class Command {
 		var backup = TransactionalReplacementBackupPolicy.None;
 		if ( parsed.HasOption( "backup" ) || parsed.HasOption( "backup-short" ) ) {
 			var control = parsed.GetLastValue( "backup" );
-			var mode = control switch {
-				"none" or "off" => TransactionalReplacementBackupMode.None,
-				"simple" or "never" => TransactionalReplacementBackupMode.Simple,
-				"numbered" or "t" => TransactionalReplacementBackupMode.Numbered,
-				null or "" or "existing" or "nil" => TransactionalReplacementBackupMode.Existing,
-				_ => (TransactionalReplacementBackupMode?)null
-			};
+			var mode = BackupControl.Parse( string.IsNullOrEmpty( control ) ? "existing" : control );
 			if ( mode is null ) {
 				return ( default!, operands, $"invalid argument '{control}' for '--backup'", false, false );
 			}
-			if ( mode != TransactionalReplacementBackupMode.None ) {
-				backup = new TransactionalReplacementBackupPolicy {
-					Mode = mode.Value,
-					SimpleSuffix = parsed.GetLastValue( "suffix" ) ?? "~",
-					Retention = TransactionalReplacementBackupRetention.RetainAfterSuccess
-				};
-			}
+			backup = BackupControl.CreatePolicy( mode.Value, parsed.GetLastValue( "suffix" ) ?? "~" );
 		}
 
 		var overwrite = parsed.Options.LastOrDefault( static option => option.Definition.Key is "force" or "interactive" );

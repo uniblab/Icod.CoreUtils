@@ -292,8 +292,7 @@ public static class DirectoryListingOptionParser {
 		var options = DirectoryListingOptions.CreateDefaults( profile, presentation );
 		var parsed = Parser.Parse( arguments );
 		if ( !parsed.IsSuccess ) {
-			var diagnostic = OptionDiagnosticFormatter.Format( "ls", parsed.Errors[ 0 ] );
-			throw new DirectoryListingUsageException( diagnostic[ "ls: ".Length.. ] );
+			throw new DirectoryListingUsageException( SharedUtils.FormatOptionErrorDetail( "ls", parsed.Errors[ 0 ] ) );
 		}
 		foreach ( var option in parsed.Options ) {
 			ApplyOption( options, option );
