@@ -3,6 +3,7 @@
 	<PropertyGroup>
 		<Version>2.0.0-alpha.1</Version>
 		<PackageVersion>2.0.0-alpha.1</PackageVersion>
+		<IcodCommandFrameworkVersion>3.0.0</IcodCommandFrameworkVersion>
 		<IcodExpressionsVersion>1.0.1</IcodExpressionsVersion>
 	</PropertyGroup>
 </Project>

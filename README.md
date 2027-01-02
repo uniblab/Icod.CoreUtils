@@ -36,7 +36,11 @@ These commands select the latest stable release. To try the **2.0.0-alpha.1**
 prerelease from a local build, use the installation command under
 [Building, testing, and packaging](https://github.com/uniblab/Icod.CoreUtils#building-testing-and-packaging).
 
-## Regular expressions in 2.0.0-alpha.1
+## Dependency changes in 2.0.0-alpha.1
+
+The suite now uses [Icod.CommandFramework 3.0.0](https://www.nuget.org/packages/Icod.CommandFramework/3.0.0).
+In-process callers that use `IFileCreationMaskProvider` or `SystemFileCreationMaskProvider`
+should import `Icod.CommandFramework.FileSystem.Modes` and rebuild.
 
 `nl`, `csplit`, `ptx`, `tac` and `expr` now use
 [Icod.Expressions 1.0.1](https://www.nuget.org/packages/Icod.Expressions/1.0.1).
