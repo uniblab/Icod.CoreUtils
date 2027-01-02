@@ -6,6 +6,41 @@ using Xunit;
 
 /// <summary>Tests GNU <c>env</c> command behavior.</summary>
 public sealed class CommandTests {
+	[Theory]
+	[InlineData( "-iStool" )]
+	[InlineData( "--split-string=tool" )]
+	[InlineData( "--split=tool" )]
+	public async Task SplitStringIntroducesTheCommandBeforeAnyRemainingOptions( string split ) {
+		var executor = new FakeExecutor( ProcessTermination.Exited( 0 ) );
+		using var output = new MemoryStream();
+		using var error = new MemoryStream();
+		var status = await Command.RunAsync(
+			[ split, "--help", "--not-an-env-option", "--", "tail" ],
+			stdout: output, stderr: error, processExecutor: executor,
+			sourceEnvironment: ProcessEnvironment.CreateEmptyBuilder().Build()
+		);
+
+		Assert.Equal( 0, status );
+		Assert.Equal( "tool", executor.Options!.FileName );
+		Assert.Equal( [ "--help", "--not-an-env-option", "--", "tail" ], executor.Options.Arguments );
+	}
+
+	[Fact]
+	public async Task SeparateSplitValueRetainsPriorOptionsAndReparsesTheTail() {
+		var executor = new FakeExecutor( ProcessTermination.Exited( 0 ) );
+		using var output = new MemoryStream();
+		using var error = new MemoryStream();
+		var status = await Command.RunAsync(
+			[ "-iS", "-u TEST", "-S", "tool 'one two'", "-v" ],
+			stdout: output, stderr: error, processExecutor: executor,
+			sourceEnvironment: ProcessEnvironment.CreateEmptyBuilder().Set( "OLD", "1" ).Build()
+		);
+
+		Assert.Equal( 0, status );
+		Assert.Equal( [ "one two", "-v" ], executor.Options!.Arguments );
+		Assert.False( executor.Options.Environment!.Variables.ContainsKey( "OLD" ) );
+	}
+
 	/// <summary>Verifies inherited variables, mutation, and ordinary output.</summary>
 	[Fact]
 	public async Task PrintsResultingEnvironment() {

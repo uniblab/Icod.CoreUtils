@@ -22,6 +22,7 @@
 namespace Icod.CoreUtils.Shared.Ordering;
 
 using System.Globalization;
+using Icod.CommandFramework.Text;
 
 /// <summary>Resolves collation profiles using POSIX locale-variable precedence.</summary>
 public static class CollationEnvironment {
@@ -51,17 +52,18 @@ public static class CollationEnvironment {
 		string? lang,
 		CultureInfo? fallbackCulture = null
 	) {
-		var selected = FirstNonempty( lcAll, lcCollate, lang );
-		if ( null == selected ) {
+		var locale = ResolveLocale( lcAll, lcCollate, lang );
+		if ( locale is null ) {
 			return CollationResolutionResult.Succeeded(
 				CollationProfile.CreateCulture( fallbackCulture ?? CultureInfo.CurrentCulture )
 			);
 		}
-		if ( IsBytewiseLocale( selected ) ) {
+		if ( locale.DecodingMode == TextDecodingMode.Bytes || IsDecoratedCLocale( locale.Name ) ) {
 			return CollationResolutionResult.Succeeded(
 				CollationProfile.CreateBytewise()
 			);
 		}
+		var selected = locale.Name;
 		var normalized = NormalizeCultureName( selected );
 		if ( string.IsNullOrEmpty( normalized ) ) {
 			return CollationResolutionResult.Failed(
@@ -79,21 +81,41 @@ public static class CollationEnvironment {
 		}
 	}
 
-	private static string? FirstNonempty( params string?[] values ) {
-		foreach ( var value in values ) {
-			if ( !string.IsNullOrWhiteSpace( value ) ) {
-				return value.Trim();
-			}
+	/// <summary>Resolves LC_CTYPE for byte comparisons and managed character case folding.</summary>
+	/// <remarks>C and POSIX select bytes. C with an encoding suffix uses invariant character comparisons.</remarks>
+	public static CollationProfile ResolveCharacterProfile() {
+		var locale = ResolveLocale(
+			Environment.GetEnvironmentVariable( "LC_ALL" ),
+			Environment.GetEnvironmentVariable( "LC_CTYPE" ),
+			Environment.GetEnvironmentVariable( "LANG" )
+		);
+		if ( locale is null ) {
+			return CollationProfile.CreateCulture( CultureInfo.CurrentCulture );
 		}
-		return null;
+		if ( locale.DecodingMode == TextDecodingMode.Bytes ) {
+			return CollationProfile.CreateBytewise();
+		}
+		if ( IsDecoratedCLocale( locale.Name ) ) {
+			return CollationProfile.CreateCulture( CultureInfo.InvariantCulture );
+		}
+		try {
+			return CollationProfile.CreateCulture( CultureInfo.GetCultureInfo( NormalizeCultureName( locale.Name ) ) );
+		} catch ( CultureNotFoundException exception ) {
+			throw new NotSupportedException( string.Concat( "unsupported character locale: ", locale.Name ), exception );
+		}
 	}
 
-	private static bool IsBytewiseLocale( string value ) {
-		return string.Equals( value, "C", StringComparison.OrdinalIgnoreCase )
-			|| string.Equals( value, "POSIX", StringComparison.OrdinalIgnoreCase )
-			|| value.StartsWith( "C.", StringComparison.OrdinalIgnoreCase )
-			|| value.StartsWith( "C@", StringComparison.OrdinalIgnoreCase );
+	private static ITextLocaleProvider? ResolveLocale( string? lcAll, string? category, string? lang ) {
+		// Ordering inherits the caller's culture when no locale was specified.
+		if ( string.IsNullOrWhiteSpace( lcAll ) && string.IsNullOrWhiteSpace( category ) && string.IsNullOrWhiteSpace( lang ) ) {
+			return null;
+		}
+		return TextLocaleEnvironment.Resolve( lcAll?.Trim(), category?.Trim(), lang?.Trim() );
 	}
+
+	private static bool IsDecoratedCLocale( string value ) =>
+		value.StartsWith( "C.", StringComparison.OrdinalIgnoreCase )
+			|| value.StartsWith( "C@", StringComparison.OrdinalIgnoreCase );
 
 	private static string NormalizeCultureName( string value ) {
 		var end = value.Length;

@@ -1,5 +1,7 @@
 namespace Icod.CoreUtils.Install;
 
+using Icod.CommandFramework.Diagnostics;
+using Icod.CommandFramework.IO;
 using Icod.CommandFramework.FileSystem.Metadata;
 using Icod.CoreUtils.Shared.FileSystem;
 using Icod.CoreUtils.Shared.FileSystem.Modes;
@@ -20,8 +22,7 @@ internal sealed class InstallEngine {
 	private readonly IIdentityProvider identityProvider;
 	private readonly ITransactionalReplacementFileSystem transactionFileSystem;
 	private readonly IInstallSecurityContextProvider securityContextProvider;
-	private readonly TextWriter output;
-	private readonly TextWriter error;
+	private readonly CommandContext context;
 
 	/// <summary>Initializes an installation engine over injectable shared providers.</summary>
 	public InstallEngine(
@@ -30,16 +31,14 @@ internal sealed class InstallEngine {
 		IIdentityProvider identityProvider,
 		ITransactionalReplacementFileSystem transactionFileSystem,
 		IInstallSecurityContextProvider securityContextProvider,
-		TextWriter output,
-		TextWriter error
+		CommandContext context
 	) {
 		this.metadataProvider = metadataProvider ?? throw new ArgumentNullException( nameof( metadataProvider ) );
 		this.mutationProvider = mutationProvider ?? throw new ArgumentNullException( nameof( mutationProvider ) );
 		this.identityProvider = identityProvider ?? throw new ArgumentNullException( nameof( identityProvider ) );
 		this.transactionFileSystem = transactionFileSystem ?? throw new ArgumentNullException( nameof( transactionFileSystem ) );
 		this.securityContextProvider = securityContextProvider ?? throw new ArgumentNullException( nameof( securityContextProvider ) );
-		this.output = output ?? throw new ArgumentNullException( nameof( output ) );
-		this.error = error ?? throw new ArgumentNullException( nameof( error ) );
+		this.context = context ?? throw new ArgumentNullException( nameof( context ) );
 	}
 
 	/// <summary>Executes one parsed invocation.</summary>
@@ -49,15 +48,21 @@ internal sealed class InstallEngine {
 	) {
 		ArgumentNullException.ThrowIfNull( options );
 		var modeParse = FileModeParser.Parse( options.ModeText );
-		if ( !modeParse.Succeeded ) return await UsageErrorAsync( modeParse.Message ?? "invalid mode" ).ConfigureAwait( false );
+		if ( !modeParse.Succeeded ) {
+			return await Command.UsageErrorAsync( context, modeParse.Message ?? "invalid mode" ).ConfigureAwait( false );
+		}
 		var modeExpression = modeParse.Expression!;
 		var requestedFileMode = modeExpression.Apply( new PosixFileMode( 0 ), isDirectory: false, creationMask: FileCreationMask.None );
 		var ownership = await ResolveOwnershipAsync( options, cancellationToken ).ConfigureAwait( false );
-		if ( ownership.Error is not null ) return await UsageErrorAsync( ownership.Error ).ConfigureAwait( false );
+		if ( ownership.Error is not null ) {
+			return await Command.UsageErrorAsync( context, ownership.Error ).ConfigureAwait( false );
+		}
 		await ReportIgnoredOptionsAsync( options ).ConfigureAwait( false );
 		await ReportUnavailableContextPolicyAsync( options ).ConfigureAwait( false );
 		if ( options.DirectoryMode ) {
-			if ( options.Operands.Count == 0 ) return await UsageErrorAsync( "missing operand" ).ConfigureAwait( false );
+			if ( options.Operands.Count == 0 ) {
+				return await Command.UsageErrorAsync( context, "missing operand" ).ConfigureAwait( false );
+			}
 			var status = 0;
 			foreach ( var directory in options.Operands ) {
 				try {
@@ -71,14 +76,18 @@ internal sealed class InstallEngine {
 					).ConfigureAwait( false );
 				} catch ( Exception exception ) when ( IsControlled( exception ) ) {
 					status = 1;
-					await WriteErrorAsync( string.Concat( "cannot create directory '", directory, "': ", exception.Message ) ).ConfigureAwait( false );
+					await context.Diagnostics.ErrorAsync( string.Concat( "cannot create directory '", directory, "': ", exception.Message ) ).ConfigureAwait( false );
 				}
 			}
 			return status;
 		}
-		if ( options.Operands.Count == 0 ) return await UsageErrorAsync( "missing file operand" ).ConfigureAwait( false );
+		if ( options.Operands.Count == 0 ) {
+			return await Command.UsageErrorAsync( context, "missing file operand" ).ConfigureAwait( false );
+		}
 		var plans = await BuildPlansAsync( options, cancellationToken ).ConfigureAwait( false );
-		if ( plans.Error is not null ) return await UsageErrorAsync( plans.Error ).ConfigureAwait( false );
+		if ( plans.Error is not null ) {
+			return await Command.UsageErrorAsync( context, plans.Error ).ConfigureAwait( false );
+		}
 		var result = 0;
 		foreach ( var plan in plans.Plans ) {
 			try {
@@ -107,14 +116,14 @@ internal sealed class InstallEngine {
 					cancellationToken
 				).ConfigureAwait( false );
 				if ( options.Verbose ) {
-					await output.WriteLineAsync(
+					await context.StandardOutput.WriteLineAsync(
 						installed
 							? string.Concat( "'", plan.Source, "' -> '", plan.Destination, "'" )
 							: string.Concat( "omitted '", plan.Destination, "' (unchanged)" )
 					).ConfigureAwait( false );
 				}
 				if ( options.Debug ) {
-					await output.WriteLineAsync(
+					await context.StandardOutput.WriteLineAsync(
 						installed
 							? string.Concat( "install: debug: configured a private sibling stage and atomically published '", plan.Destination, "'" )
 							: string.Concat( "install: debug: retained '", plan.Destination, "' after content and metadata comparison" )
@@ -122,7 +131,7 @@ internal sealed class InstallEngine {
 				}
 			} catch ( Exception exception ) when ( IsControlled( exception ) ) {
 				result = 1;
-				await WriteErrorAsync(
+				await context.Diagnostics.ErrorAsync(
 					string.Concat( "cannot install '", plan.Source, "' to '", plan.Destination, "': ", exception.Message )
 				).ConfigureAwait( false );
 			}
@@ -130,12 +139,10 @@ internal sealed class InstallEngine {
 		return result;
 	}
 
-
-
 	private async ValueTask ReportIgnoredOptionsAsync( InstallOptions options ) {
 		if ( options.StripProgramWasExplicit && !options.Strip ) {
-			await error.WriteLineAsync(
-				"install: WARNING: ignoring --strip-program option as -s option was not specified"
+			await context.Diagnostics.ErrorAsync(
+				"WARNING: ignoring --strip-program option as -s option was not specified"
 			).ConfigureAwait( false );
 		}
 	}
@@ -143,12 +150,12 @@ internal sealed class InstallEngine {
 	private async ValueTask ReportUnavailableContextPolicyAsync( InstallOptions options ) {
 		if ( securityContextProvider.IsEnabled ) return;
 		if ( options.PreserveContext ) {
-			await error.WriteLineAsync(
-				"install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled"
+			await context.Diagnostics.ErrorAsync(
+				"WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled"
 			).ConfigureAwait( false );
 		} else if ( options.ContextRequested && options.ExplicitContext is not null ) {
-			await error.WriteLineAsync(
-				"install: warning: ignoring --context; it requires an SELinux-enabled kernel"
+			await context.Diagnostics.WarningAsync(
+				"ignoring --context; it requires an SELinux-enabled kernel"
 			).ConfigureAwait( false );
 		}
 	}
@@ -524,7 +531,7 @@ internal sealed class InstallEngine {
 					cancellationToken: cancellationToken
 				).ConfigureAwait( false );
 			}
-			if ( options.Verbose ) await output.WriteLineAsync( string.Concat( "created directory '", component, "'" ) ).ConfigureAwait( false );
+			if ( options.Verbose ) await context.StandardOutput.WriteLineAsync( string.Concat( "created directory '", component, "'" ) ).ConfigureAwait( false );
 		}
 		if ( configureExistingFinal
 			&& finalModeExpression is not null
@@ -670,7 +677,7 @@ internal sealed class InstallEngine {
 			CopyBufferSize,
 			FileOptions.Asynchronous | FileOptions.SequentialScan
 		);
-		await source.CopyToAsync( destination, CopyBufferSize, cancellationToken ).ConfigureAwait( false );
+		await StreamOperations.CopyAsync( source, destination, CopyBufferSize, cancellationToken ).ConfigureAwait( false );
 	}
 
 	private static async ValueTask<bool> FilesEqualAsync(
@@ -699,16 +706,6 @@ internal sealed class InstallEngine {
 		var name = System.IO.Path.GetFileName( trimmed );
 		if ( string.IsNullOrEmpty( name ) ) throw new ArgumentException( string.Concat( "invalid source pathname '", source, "'" ) );
 		return name;
-	}
-
-	private async ValueTask<int> UsageErrorAsync( string message ) {
-		await WriteErrorAsync( message ).ConfigureAwait( false );
-		await error.WriteLineAsync( "Try 'install --help' for more information." ).ConfigureAwait( false );
-		return 1;
-	}
-
-	private async ValueTask WriteErrorAsync( string message ) {
-		await error.WriteLineAsync( string.Concat( "install: ", message ) ).ConfigureAwait( false );
 	}
 
 	private static bool IsControlled( Exception exception ) {

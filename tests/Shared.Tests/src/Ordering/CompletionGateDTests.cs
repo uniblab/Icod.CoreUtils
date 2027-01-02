@@ -1,5 +1,6 @@
 namespace Icod.CoreUtils.Shared.Tests.Ordering;
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Icod.CoreUtils.Shared.Ordering;
@@ -9,6 +10,17 @@ using Xunit;
 
 /// <summary>Tests the locale, key, stability, spill, merge, workspace, and cleanup contracts introduced by Completion Gate D.</summary>
 public sealed class CompletionGateDTests {
+	/// <summary>Checks the ordering fallback when the caller has supplied no explicit locale.</summary>
+	[Fact]
+	public void UnsetLocaleUsesCallerCultureAndExplicitPosixOverridesIt() {
+		var fallback = CultureInfo.GetCultureInfo( "sv-SE" );
+		var inherited = CollationEnvironment.Resolve( " ", null, string.Empty, fallback );
+		var explicitLocale = CollationEnvironment.Resolve( " ", " POSIX ", "de_DE.UTF-8", fallback );
+
+		Assert.Same( fallback, Assert.IsType<CollationProfile>( inherited.Profile ).Culture );
+		Assert.True( Assert.IsType<CollationProfile>( explicitLocale.Profile ).IsBytewise );
+	}
+
 	/// <summary>Verifies POSIX locale-variable precedence and C-locale recognition.</summary>
 	[Fact]
 	public void LocaleResolutionHonorsPosixPrecedence() {

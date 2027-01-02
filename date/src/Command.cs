@@ -1,6 +1,7 @@
 using System.Globalization;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
+using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.Time;
 
 namespace Icod.CoreUtils.Date;
@@ -282,25 +283,9 @@ FORMAT controls the output.  Common directives include %Y, %m, %d, %H, %M,
 		bool debug,
 		CommandContext context
 	) {
-		TextReader reader;
-		StreamReader? fileReader = null;
 		try {
-			if ( path == "-" ) {
-				reader = context.StandardInput;
-			} else {
-				fileReader = new StreamReader(
-					new FileStream(
-						path,
-						FileMode.Open,
-						FileAccess.Read,
-						FileShare.Read,
-						4096,
-						FileOptions.Asynchronous | FileOptions.SequentialScan
-					),
-					detectEncodingFromByteOrderMarks: true
-				);
-				reader = fileReader;
-			}
+			await using var source = InputSource.OpenText( new InputOperand( path ), context );
+			var reader = source.TextReader!;
 
 			var failed = false;
 			while ( true ) {
@@ -348,10 +333,6 @@ FORMAT controls the output.  Common directives include %Y, %m, %d, %H, %M,
 				context.CancellationToken
 			).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
-		} finally {
-			if ( fileReader is not null ) {
-				fileReader.Dispose();
-			}
 		}
 	}
 

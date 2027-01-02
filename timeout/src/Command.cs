@@ -4,6 +4,8 @@ namespace Icod.CoreUtils.Timeout;
 
 using System.Globalization;
 using System.Text;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.Processes;
 using Icod.Timing;
 
@@ -489,74 +491,34 @@ public static class Command {
 		;
 	}
 
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "foreground", 'f', [ "foreground" ] ),
+			new OptionDefinition( "kill-after", 'k', [ "kill-after" ], OptionValueArity.Required ),
+			new OptionDefinition( "preserve-status", 'p', [ "preserve-status" ] ),
+			new OptionDefinition( "signal", 's', [ "signal" ], OptionValueArity.Required ),
+			new OptionDefinition( "verbose", 'v', [ "verbose" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder, AllowLongOptionAbbreviations = true }
+	);
+
 	private static TimeoutArguments ParseArguments( string[] args ) {
-		var foreground = false;
-		var preserve = false;
-		var verbose = false;
-		string? killAfter = null;
-		string? signal = null;
-		var index = 0;
-		while ( index < args.Length ) {
-			var token = args[ index ];
-			if ( "--" == token ) { index++; break; }
-			if ( !token.StartsWith( '-' ) || "-" == token ) break;
-			if ( token.StartsWith( "--", StringComparison.Ordinal ) ) {
-				var equal = token.IndexOf( '=' );
-				var name = 0 > equal ? token[ 2.. ] : token[ 2..equal ];
-				var value = 0 > equal ? null : token[ ( equal + 1 ).. ];
-				var option = ResolveLongOption( name );
-				if ( null == option ) return TimeoutArguments.Failure( $"unrecognized option '{token}'" );
-				if ( option is "help" or "version" or "foreground" or "preserve-status" or "verbose" ) {
-					if ( null != value ) return TimeoutArguments.Failure( $"option '--{option}' doesn't allow an argument" );
-					if ( "help" == option ) return TimeoutArguments.Help;
-					if ( "version" == option ) return TimeoutArguments.Version;
-					if ( "foreground" == option ) foreground = true;
-					else if ( "preserve-status" == option ) preserve = true;
-					else verbose = true;
-					index++;
-					continue;
-				}
-				if ( null == value ) {
-					if ( index + 1 >= args.Length ) return TimeoutArguments.Failure( $"option '--{option}' requires an argument" );
-					value = args[ ++index ];
-				}
-				if ( "kill-after" == option ) killAfter = value;
-				else signal = value;
-				index++;
-				continue;
-			}
-
-			var position = 1;
-			while ( position < token.Length ) {
-				var option = token[ position++ ];
-				if ( 'f' == option ) foreground = true;
-				else if ( 'p' == option ) preserve = true;
-				else if ( 'v' == option ) verbose = true;
-				else if ( option is 'k' or 's' ) {
-					string value;
-					if ( position < token.Length ) value = token[ position.. ];
-					else {
-						if ( index + 1 >= args.Length ) return TimeoutArguments.Failure( $"option requires an argument -- '{option}'" );
-						value = args[ ++index ];
-					}
-					if ( 'k' == option ) killAfter = value;
-					else signal = value;
-					break;
-				} else return TimeoutArguments.Failure( $"invalid option -- '{option}'" );
-			}
-			index++;
+		var result = Parser.Parse( args );
+		switch ( SharedUtils.GetInformationalOption( result ) ) {
+			case "help": return TimeoutArguments.Help;
+			case "version": return TimeoutArguments.Version;
 		}
-		if ( index >= args.Length ) return new TimeoutArguments( foreground, preserve, verbose, killAfter, signal, null, null, Array.Empty<string>(), false, false, null );
-		var duration = args[ index++ ];
-		if ( index >= args.Length ) return new TimeoutArguments( foreground, preserve, verbose, killAfter, signal, duration, null, Array.Empty<string>(), false, false, null );
-		var command = args[ index++ ];
-		return new TimeoutArguments( foreground, preserve, verbose, killAfter, signal, duration, command, args.Skip( index ).ToArray(), false, false, null );
-	}
-
-	private static string? ResolveLongOption( string name ) {
-		string[] options = [ "foreground", "kill-after", "preserve-status", "signal", "verbose", "help", "version" ];
-		var matches = options.Where( option => option.StartsWith( name, StringComparison.Ordinal ) ).ToArray();
-		return 1 == matches.Length ? matches[ 0 ] : null;
+		if ( !result.IsSuccess ) {
+			return TimeoutArguments.Failure( SharedUtils.FormatOptionErrorDetail( "timeout", result.Errors[ 0 ] ) );
+		}
+		return new TimeoutArguments(
+			result.HasOption( "foreground" ), result.HasOption( "preserve-status" ), result.HasOption( "verbose" ),
+			result.GetLastValue( "kill-after" ), result.GetLastValue( "signal" ),
+			result.Operands.FirstOrDefault(), result.Operands.ElementAtOrDefault( 1 ),
+			result.Operands.Skip( 2 ).ToArray(), false, false, null
+		);
 	}
 
 	private static bool TryParseDuration( string text, out DurationSpec duration ) {

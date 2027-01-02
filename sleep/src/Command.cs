@@ -1,6 +1,8 @@
 namespace Icod.CoreUtils.Sleep;
 
 using System.Globalization;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 
 /// <summary>
 /// Implements the sleep utility.
@@ -8,6 +10,14 @@ using System.Globalization;
 public static class Command {
 	private static readonly TimeSpan MaximumDelayChunk = TimeSpan.FromDays( 1 );
 	private const string VersionText = "sleep (Icod.CoreUtils) 1.0";
+
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
 
 	/// <summary>
 	/// Executes <c>sleep</c> synchronously with optional standard-stream substitution.
@@ -57,42 +67,14 @@ public static class Command {
 		stderr ??= Console.Error;
 		try {
 			cancellationToken.ThrowIfCancellationRequested();
-			var operands = new List<string>();
-			var optionsEnded = false;
-			foreach ( var argument in args ) {
-				if ( !optionsEnded ) {
-					if ( "--" == argument ) {
-						optionsEnded = true;
-						continue;
-					}
-					if ( "--help" == argument ) {
-						await PrintUsageAsync(
-							stdout,
-							cancellationToken
-						).ConfigureAwait( false );
-						return 0;
-					}
-					if ( "--version" == argument ) {
-						await stdout.WriteLineAsync(
-							VersionText.AsMemory(),
-							cancellationToken
-						).ConfigureAwait( false );
-						return 0;
-					}
-					if (
-						argument.Length > 1
-						&& '-' == argument[ 0 ]
-					) {
-						await WriteInvalidOptionAsync(
-							argument,
-							stderr,
-							cancellationToken
-						).ConfigureAwait( false );
-						return 1;
-					}
-				}
-				operands.Add( argument );
+			var arguments = Parser.Parse( args );
+			var status = await SharedUtils.HandleStandardOptionsAsync(
+				arguments, "sleep", VersionText, PrintUsageAsync, stdout, stderr, cancellationToken
+			).ConfigureAwait( false );
+			if ( status.HasValue ) {
+				return status.Value;
 			}
+			var operands = arguments.Operands;
 
 			if ( 0 == operands.Count ) {
 				await stderr.WriteAsync(
@@ -218,28 +200,6 @@ public static class Command {
 		}
 		seconds = value * multiplier;
 		return !double.IsNaN( seconds );
-	}
-
-	private static async Task WriteInvalidOptionAsync(
-		string argument,
-		TextWriter error,
-		CancellationToken cancellationToken
-	) {
-		var option = argument.StartsWith( "--", StringComparison.Ordinal )
-			? argument
-			: $"-{argument[ 1 ]}"
-		;
-		await error.WriteAsync(
-			System.String.Concat(
-				"sleep: unrecognized option '",
-				option,
-				"'",
-				Environment.NewLine,
-				"Try 'sleep --help' for more information.",
-				Environment.NewLine
-			).AsMemory(),
-			cancellationToken
-		).ConfigureAwait( false );
 	}
 
 	private static async Task TryWriteErrorAsync(

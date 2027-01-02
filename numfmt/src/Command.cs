@@ -2,7 +2,10 @@ namespace Icod.CoreUtils.NumFmt;
 
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.CompilerServices;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
+using Icod.CommandFramework.IO;
+using Icod.CommandFramework.Records;
 using System.Text;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CoreUtils.Shared.Numerics;
@@ -149,10 +152,34 @@ public static class Command {
 		} catch ( OperationCanceledException ) when ( context.CancellationToken.IsCancellationRequested ) {
 			return CommandExitCodes.Canceled;
 		} catch ( IOException ex ) {
-			await WriteDiagnosticWithoutCancellationAsync( context, ex.Message ).ConfigureAwait( false );
+			await SharedUtils.ReportFailureAsync( context, ex.Message ).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
 		}
 	}
+
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] ),
+			new OptionDefinition( "debug", null, [ "debug" ] ),
+			new OptionDefinition( "zero-terminated", 'z', [ "zero-terminated" ] ),
+			new OptionDefinition( "grouping", null, [ "grouping" ] ),
+			new OptionDefinition( "delimiter", 'd', [ "delimiter" ], OptionValueArity.Required ),
+			new OptionDefinition( "field", null, [ "field" ], OptionValueArity.Required ),
+			new OptionDefinition( "format", null, [ "format" ], OptionValueArity.Required ),
+			new OptionDefinition( "from", null, [ "from" ], OptionValueArity.Required ),
+			new OptionDefinition( "to", null, [ "to" ], OptionValueArity.Required ),
+			new OptionDefinition( "from-unit", null, [ "from-unit" ], OptionValueArity.Required ),
+			new OptionDefinition( "to-unit", null, [ "to-unit" ], OptionValueArity.Required ),
+			new OptionDefinition( "round", null, [ "round" ], OptionValueArity.Required ),
+			new OptionDefinition( "invalid", null, [ "invalid" ], OptionValueArity.Required ),
+			new OptionDefinition( "padding", null, [ "padding" ], OptionValueArity.Required ),
+			new OptionDefinition( "suffix", null, [ "suffix" ], OptionValueArity.Required ),
+			new OptionDefinition( "unit-separator", null, [ "unit-separator" ], OptionValueArity.Required ),
+			new OptionDefinition( "header", null, [ "header" ], OptionValueArity.Optional )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
 
 	private static bool TryParseOptions(
 		IReadOnlyList<string> args,
@@ -165,99 +192,73 @@ public static class Command {
 		error = null;
 		showHelp = false;
 		showVersion = false;
-		var parsingOptions = true;
-		for ( var index = 0; index < args.Count; index++ ) {
-			var token = args[ index ] ?? string.Empty;
-			if ( parsingOptions && "--" == token ) {
-				parsingOptions = false;
-				continue;
-			}
-			if ( parsingOptions && token.StartsWith( "--", StringComparison.Ordinal ) && 2 < token.Length ) {
-				var equals = token.IndexOf( '=' );
-				var name = 0 <= equals ? token.Substring( 2, equals - 2 ) : token.Substring( 2 );
-				var attached = 0 <= equals ? token.Substring( equals + 1 ) : null;
-				string? RequireValue() {
-					if ( null != attached ) { return attached; }
-					if ( index + 1 >= args.Count ) { return null; }
-					return args[ ++index ];
-				}
-				switch ( name ) {
-					case "help": showHelp = true; break;
-					case "version": showVersion = true; break;
-					case "debug": options.Debug = true; break;
-					case "zero-terminated": options.ZeroTerminated = true; break;
-					case "grouping": options.Grouping = true; options.GroupingSpecified = true; break;
-					case "delimiter":
-						if ( !SetDelimiter( RequireValue(), options, out error ) ) { return false; }
-						break;
-					case "field":
-						if ( !SetFields( RequireValue(), options, out error ) ) { return false; }
-						break;
-					case "format":
-						if ( !TryParseNumberFormat( RequireValue(), out var format, out error ) ) { return false; }
-						options.Format = format;
-						break;
-					case "from":
-						if ( !TryParseScale( RequireValue(), allowAuto: true, out var from ) ) { error = "invalid --from value"; return false; }
-						options.From = from;
-						break;
-					case "to":
-						if ( !TryParseScale( RequireValue(), allowAuto: false, out var to ) ) { error = "invalid --to value"; return false; }
-						options.To = to;
-						break;
-					case "from-unit":
-						if ( !TryParseUnit( RequireValue(), out var fromUnit ) ) { error = "invalid --from-unit value"; return false; }
-						options.FromUnit = fromUnit;
-						break;
-					case "to-unit":
-						if ( !TryParseUnit( RequireValue(), out var toUnit ) ) { error = "invalid --to-unit value"; return false; }
-						options.ToUnit = toUnit;
-						break;
-					case "round":
-						if ( !TryParseRounding( RequireValue(), out var rounding ) ) { error = "invalid --round value"; return false; }
-						options.Rounding = rounding;
-						break;
-					case "invalid":
-						if ( !TryParseInvalid( RequireValue(), out var invalid ) ) { error = "invalid --invalid value"; return false; }
-						options.Invalid = invalid;
-						break;
-					case "padding":
-						if ( !int.TryParse( RequireValue(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var padding ) || 0 == padding || int.MinValue == padding ) { error = "invalid --padding value"; return false; }
-						options.Padding = padding;
-						break;
-					case "suffix": {
-						var suffixValue = RequireValue();
-						if ( null == suffixValue ) { error = "option '--suffix' requires an argument"; return false; }
-						options.Suffix = suffixValue;
-						break;
+		var parsed = Parser.Parse( args );
+		if ( !parsed.IsSuccess ) {
+			error = SharedUtils.FormatOptionErrorDetail( "numfmt", parsed.Errors[ 0 ] );
+			return false;
+		}
+		options.Operands.AddRange( parsed.Operands );
+		foreach ( var option in parsed.Options ) {
+			switch ( option.Definition.Key ) {
+				case "help": showHelp = true; break;
+				case "version": showVersion = true; break;
+				case "debug": options.Debug = true; break;
+				case "zero-terminated": options.ZeroTerminated = true; break;
+				case "grouping": options.Grouping = true; options.GroupingSpecified = true; break;
+				case "delimiter":
+					if ( !SetDelimiter( option.Value, options, out error ) ) { return false; }
+					break;
+				case "field":
+					if ( !SetFields( option.Value, options, out error ) ) { return false; }
+					break;
+				case "format":
+					if ( !TryParseNumberFormat( option.Value, out var format, out error ) ) { return false; }
+					options.Format = format;
+					break;
+				case "from":
+					if ( !TryParseScale( option.Value, allowAuto: true, out var from ) ) { error = "invalid --from value"; return false; }
+					options.From = from;
+					break;
+				case "to":
+					if ( !TryParseScale( option.Value, allowAuto: false, out var to ) ) { error = "invalid --to value"; return false; }
+					options.To = to;
+					break;
+				case "from-unit":
+					if ( !TryParseUnit( option.Value, out var fromUnit ) ) { error = "invalid --from-unit value"; return false; }
+					options.FromUnit = fromUnit;
+					break;
+				case "to-unit":
+					if ( !TryParseUnit( option.Value, out var toUnit ) ) { error = "invalid --to-unit value"; return false; }
+					options.ToUnit = toUnit;
+					break;
+				case "round":
+					if ( !TryParseRounding( option.Value, out var rounding ) ) { error = "invalid --round value"; return false; }
+					options.Rounding = rounding;
+					break;
+				case "invalid":
+					if ( !TryParseInvalid( option.Value, out var invalid ) ) { error = "invalid --invalid value"; return false; }
+					options.Invalid = invalid;
+					break;
+				case "padding":
+					if ( !int.TryParse( option.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var padding ) || 0 == padding || int.MinValue == padding ) { error = "invalid --padding value"; return false; }
+					options.Padding = padding;
+					break;
+				case "suffix": options.Suffix = option.Value!; break;
+				case "unit-separator":
+					options.UnitSeparator = option.Value!;
+					options.UnitSeparatorSpecified = true;
+					break;
+				case "header":
+					if ( option.Value is null ) {
+						options.Header = 1;
+					} else if ( ulong.TryParse( option.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var header ) && header > 0 ) {
+						options.Header = header;
+					} else {
+						error = "invalid --header value";
+						return false;
 					}
-					case "unit-separator": {
-						var separatorValue = RequireValue();
-						if ( null == separatorValue ) { error = "option '--unit-separator' requires an argument"; return false; }
-						options.UnitSeparator = separatorValue;
-						options.UnitSeparatorSpecified = true;
-						break;
-					}
-					case "header":
-						if ( null == attached ) { options.Header = 1; }
-						else if ( !ulong.TryParse( attached, NumberStyles.None, CultureInfo.InvariantCulture, out var header ) || 0 == header ) { error = "invalid --header value"; return false; }
-						else { options.Header = header; }
-						break;
-					default: error = string.Concat( "unrecognized option '--", name, "'" ); return false;
-				}
-				continue;
+					break;
 			}
-			if ( parsingOptions && token.StartsWith( '-' ) && "-" != token ) {
-				if ( "-z" == token ) { options.ZeroTerminated = true; continue; }
-				if ( token.StartsWith( "-d", StringComparison.Ordinal ) ) {
-					var value = 2 < token.Length ? token.Substring( 2 ) : ( index + 1 < args.Count ? args[ ++index ] : null );
-					if ( !SetDelimiter( value, options, out error ) ) { return false; }
-					continue;
-				}
-				error = string.Concat( "invalid option -- '", token, "'" );
-				return false;
-			}
-			options.Operands.Add( token );
 		}
 		if ( options.GroupingSpecified && null != options.Format ) { error = "--grouping cannot be combined with --format"; return false; }
 		if ( options.Format is { Grouping: true } ) { options.Grouping = true; }
@@ -470,12 +471,14 @@ public static class Command {
 	}
 
 	private static async Task<int> ProcessInputAsync( Options options, CommandContext context ) {
-		var inputTerminator = options.ZeroTerminated ? '\0' : '\n';
+		var separator = options.ZeroTerminated ? RecordSeparator.Null : RecordSeparator.LineFeed;
+		using var stream = new TextReaderStream( context.StandardInput, leaveOpen: true );
+		using var reader = new ByteRecordReader( stream, separator );
 		var outputTerminator = options.ZeroTerminated ? "\0" : Environment.NewLine;
 		var failure = false;
 		ulong recordIndex = 0;
-		await foreach ( var inputRecord in ReadRecordsAsync( context.StandardInput, inputTerminator, context.CancellationToken ) ) {
-			var record = inputRecord.Text;
+		while ( await reader.ReadAsync( context.CancellationToken ).ConfigureAwait( false ) is { } inputRecord ) {
+			var record = Encoding.UTF8.GetString( inputRecord.Content.Span );
 			if ( !options.ZeroTerminated && record.EndsWith( "\r", StringComparison.Ordinal ) ) { record = record.Substring( 0, record.Length - 1 ); }
 			string output;
 			if ( recordIndex < options.Header ) {
@@ -489,34 +492,12 @@ public static class Command {
 				}
 			}
 			await context.StandardOutput.WriteAsync(
-				( inputRecord.Terminated ? string.Concat( output, outputTerminator ) : output ).AsMemory(),
+				( inputRecord.IsTerminated ? string.Concat( output, outputTerminator ) : output ).AsMemory(),
 				context.CancellationToken
 			).ConfigureAwait( false );
 			recordIndex++;
 		}
 		return failure && InvalidMode.Fail == options.Invalid ? CommandExitCodes.UsageError : CommandExitCodes.Success;
-	}
-
-	private static async IAsyncEnumerable<(string Text, bool Terminated)> ReadRecordsAsync(
-		TextReader reader,
-		char terminator,
-		[EnumeratorCancellation] CancellationToken cancellationToken
-	) {
-		var buffer = new char[ 4096 ];
-		var record = new StringBuilder();
-		while ( true ) {
-			var count = await reader.ReadAsync( buffer.AsMemory(), cancellationToken ).ConfigureAwait( false );
-			if ( 0 == count ) { break; }
-			for ( var index = 0; index < count; index++ ) {
-				if ( terminator == buffer[ index ] ) {
-					yield return ( record.ToString(), true );
-					record.Clear();
-				} else {
-					record.Append( buffer[ index ] );
-				}
-			}
-		}
-		if ( 0 < record.Length ) { yield return ( record.ToString(), false ); }
 	}
 
 	private static async Task<(string Text, bool Failed)> ConvertRecordAsync( string record, Options options, CommandContext context ) {
@@ -630,8 +611,8 @@ public static class Command {
 			rendered = ApplyPadding( rendered, options.Padding.Value, zeroPad: false );
 		}
 		if ( options.Debug && ScaleMode.None == options.From && ScaleMode.None == options.To && BigInteger.One == options.FromUnit && BigInteger.One == options.ToUnit ) {
-			await context.StandardError.WriteLineAsync(
-				string.Concat( context.ProgramName, ": no conversion option specified for '", token, "'" ).AsMemory(),
+			await context.Diagnostics.ErrorAsync(
+				string.Concat( "no conversion option specified for '", token, "'" ),
 				context.CancellationToken
 			).ConfigureAwait( false );
 		}
@@ -789,13 +770,5 @@ Reformat NUMBER(s), or numbers from standard input if none are specified.
       --version            output version information and exit
 """;
 		await writer.WriteLineAsync( help.AsMemory(), cancellationToken ).ConfigureAwait( false );
-	}
-
-	private static async Task WriteDiagnosticWithoutCancellationAsync( CommandContext context, string message ) {
-		try {
-			await context.StandardError.WriteLineAsync( string.Concat( context.ProgramName, ": ", message ) ).ConfigureAwait( false );
-		} catch ( IOException ) {
-			// There is no remaining diagnostic channel.
-		}
 	}
 }

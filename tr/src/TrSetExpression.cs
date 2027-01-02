@@ -27,7 +27,7 @@ internal sealed class TrSetExpression {
 	/// <summary>Gets whether the expression contains a character class other than lower or upper.</summary>
 	public bool HasRestrictedCharacterClass => this.myElements.Any(
 		value => TrSetElementKind.CharacterClass == value.Kind
-			&& value.CharacterClass is not TrCharacterClass.Lower and not TrCharacterClass.Upper
+			&& value.CharacterClass is not "lower" and not "upper"
 	);
 
 	/// <summary>Gets the expanded sequence length.</summary>
@@ -210,7 +210,7 @@ internal sealed class TrSetExpression {
 		return result;
 	}
 
-	private static ulong CountClass( TrCharacterClass characterClass, TrByteLocale locale ) {
+	private static ulong CountClass( string characterClass, TrByteLocale locale ) {
 		ulong count = 0;
 		for ( var value = 0; value <= byte.MaxValue; value++ ) {
 			if ( locale.IsMember( (byte)value, characterClass ) ) {
@@ -229,7 +229,7 @@ internal sealed class TrSetExpression {
 		};
 	}
 
-	private static byte GetClassByteAt( TrCharacterClass characterClass, ulong index, TrByteLocale locale ) {
+	private static byte GetClassByteAt( string characterClass, ulong index, TrByteLocale locale ) {
 		for ( var value = 0; value <= byte.MaxValue; value++ ) {
 			if ( !locale.IsMember( (byte)value, characterClass ) ) {
 				continue;

@@ -21,6 +21,7 @@
 
 namespace Icod.CoreUtils.Shared.Codecs;
 
+using Icod.CommandFramework.IO;
 using System.Buffers;
 using System.Numerics;
 using System.Text;
@@ -1273,11 +1274,7 @@ public static class BaseEncodingProcessor {
 		CancellationToken cancellationToken
 	) {
 		await using var buffer = new MemoryStream();
-		await input.CopyToAsync(
-			buffer,
-			64 * 1024,
-			cancellationToken
-		).ConfigureAwait( false );
+		await StreamOperations.CopyAsync( input, buffer, cancellationToken: cancellationToken ).ConfigureAwait( false );
 		return buffer.ToArray();
 	}
 

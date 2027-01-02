@@ -1,6 +1,8 @@
 namespace Icod.CoreUtils.Stty;
 
 using System.Collections.ObjectModel;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 
 /// <summary>Represents parsed <c>stty</c> command-line options and settings.</summary>
 public sealed class SttyOptions {
@@ -40,58 +42,49 @@ public sealed class SttyOptions {
 	/// <summary>Gets the ordered settings and report operands.</summary>
 	public IReadOnlyList<string> Settings => this.settings;
 
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "all", 'a', [ "all" ] ),
+			new OptionDefinition( "save", 'g', [ "save" ] ),
+			new OptionDefinition( "file", 'F', [ "file" ], OptionValueArity.Required ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings {
+			Ordering = OptionOrdering.Permute,
+			TokenRewriteRules = {
+				// Mark this argument as an operand. Its original spelling is recovered by index.
+				new OptionTokenRewriteRule( static token =>
+					token.StartsWith( '-' ) && !token.StartsWith( "--", StringComparison.Ordinal )
+					&& token is not ( "-a" or "-g" or "-F" )
+						? [ string.Empty ]
+						: null )
+			}
+		}
+	);
+
 	/// <summary>Parses command-line options.</summary>
 	/// <param name="args">The command-line arguments.</param>
 	/// <returns>The parsed options.</returns>
 	/// <exception cref="SttyUsageException">An option combination is invalid.</exception>
 	public static SttyOptions Parse( IReadOnlyList<string> args ) {
 		ArgumentNullException.ThrowIfNull( args );
-		var all = false;
-		var save = false;
-		var help = false;
-		var version = false;
-		string? file = null;
-		var settings = new List<string>();
-		var parsingOptions = true;
-
-		for ( var index = 0; index < args.Count; ++index ) {
-			var argument = args[ index ];
-			if ( parsingOptions && argument == "--" ) {
-				parsingOptions = false;
-				continue;
-			}
-			if ( parsingOptions && argument is "-a" or "--all" ) {
-				all = true;
-				continue;
-			}
-			if ( parsingOptions && argument is "-g" or "--save" ) {
-				save = true;
-				continue;
-			}
-			if ( parsingOptions && argument is "-F" or "--file" ) {
-				if ( ++index >= args.Count ) {
-					throw new SttyUsageException( string.Concat( "option '", argument, "' requires an argument" ) );
-				}
-				file = RequireFile( args[ index ] );
-				continue;
-			}
-			if ( parsingOptions && argument.StartsWith( "--file=", StringComparison.Ordinal ) ) {
-				file = RequireFile( argument[ 7.. ] );
-				continue;
-			}
-			if ( parsingOptions && argument == "--help" ) {
-				help = true;
-				continue;
-			}
-			if ( parsingOptions && argument == "--version" ) {
-				version = true;
-				continue;
-			}
-			if ( parsingOptions && argument.StartsWith( "--", StringComparison.Ordinal ) ) {
-				throw new SttyUsageException( string.Concat( "unrecognized option '", argument, "'" ) );
-			}
-			settings.Add( argument );
+		var parsed = Parser.Parse( args );
+		if ( !parsed.IsSuccess ) {
+			throw new SttyUsageException( SharedUtils.FormatOptionErrorDetail( "stty", parsed.Errors[ 0 ] ) );
 		}
+		var all = parsed.HasOption( "all" );
+		var save = parsed.HasOption( "save" );
+		var help = parsed.HasOption( "help" );
+		var version = parsed.HasOption( "version" );
+		string? file = null;
+		foreach ( var option in parsed.GetOccurrences( "file" ) ) {
+			file = RequireFile( option.Value! );
+		}
+		var settings = parsed.Items
+			.Where( static item => item.Kind == OptionParseItemKind.Operand )
+			.Select( item => args[ item.ArgumentIndex ] )
+			.ToList();
 
 		if ( all && save ) {
 			throw new SttyUsageException( "the options --all and --save are mutually exclusive" );

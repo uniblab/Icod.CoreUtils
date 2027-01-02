@@ -1,12 +1,50 @@
 namespace Icod.CoreUtils.Shared.Tests.FileSystem.Usage;
 
 using Icod.CommandFramework.FileSystem.Metadata;
+using Icod.CommandFramework.FileSystem.Mutation;
 using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.CoreUtils.Shared.FileSystem.Usage;
 using Xunit;
 
 /// <summary>Verifies shared disk-usage accounting over the system providers.</summary>
 public sealed class DiskUsageCalculatorTests {
+	/// <summary>Checks hard-link accounting across operands, explicit counting and reset.</summary>
+	[Fact]
+	public async Task CountsHardLinksOnceAcrossOperandsUnlessRequested() {
+		using var workspace = Icod.CommandFramework.Temporary.TemporaryWorkspace.Create();
+		var source = workspace.CreateFile();
+		var alias = System.IO.Path.Combine( workspace.RootPath, "alias" );
+		await File.WriteAllBytesAsync( source, new byte[ 73 ] );
+		var link = await SystemFileSystemMutationProvider.Instance.CreateHardLinkAsync(
+			alias,
+			source,
+			PathDereferenceMode.FollowEligiblePathIndirection
+		);
+		Assert.True( link.Succeeded, link.Message );
+		try {
+			var calculator = new DiskUsageCalculator(
+				SystemFileSystemMetadataProvider.Instance,
+				SystemReadOnlyFileSystemProvider.Instance
+			);
+			var once = new DiskUsageCalculationOptions { ApparentSize = true };
+			var all = new DiskUsageCalculationOptions { ApparentSize = true, CountLinks = true };
+
+			Assert.Equal( 73UL, await CalculateAsync( source, once ) );
+			Assert.Equal( 0UL, await CalculateAsync( alias, once ) );
+			Assert.Equal( 73UL, await CalculateAsync( alias, all ) );
+			calculator.ResetHardLinkState();
+			Assert.Equal( 73UL, await CalculateAsync( alias, once ) );
+
+			async Task<ulong> CalculateAsync( string path, DiskUsageCalculationOptions options ) {
+				var result = await calculator.CalculateAsync( path, options );
+				Assert.Empty( result.Diagnostics );
+				return Assert.Single( result.Entries ).Value;
+			}
+		} finally {
+			File.Delete( alias );
+		}
+	}
+
 	/// <summary>Verifies apparent-size accounting for a literal file is exact.</summary>
 	[Fact]
 	public async Task ReportsExactApparentSizeForFile() {

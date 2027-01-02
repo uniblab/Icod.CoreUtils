@@ -1,9 +1,42 @@
 namespace Icod.CoreUtils.Shared.Tests;
 
+using Icod.CommandFramework.CommandLine;
+using Icod.CommandFramework.Diagnostics;
 using Icod.CoreUtils.Shared;
 using Xunit;
 
 public sealed class SharedUtilsCompatibilityTests {
+
+	[Fact]
+	public async Task FailureReportingSurvivesCancellationAndClosedErrorOutput() {
+		using var error = new StringWriter();
+		var context = new CommandContext(
+			"example", TextReader.Null, TextWriter.Null, error, cancellationToken: new CancellationToken( true )
+		);
+
+		await SharedUtils.ReportFailureAsync( context, "failed" );
+		Assert.Equal( string.Concat( "example: failed", Environment.NewLine ), error.ToString() );
+		error.Close();
+		await SharedUtils.ReportFailureAsync( context, "second failure" );
+	}
+
+	[Fact]
+	public void InformationalOptionsRespectErrorsValuesAndTheChildCommand() {
+		var parser = new OptionParser(
+			[
+				new OptionDefinition( "name", 'n', [ "name" ], OptionValueArity.Required ),
+				new OptionDefinition( "help", null, [ "help" ] ),
+				new OptionDefinition( "version", null, [ "version" ] )
+			],
+			new OptionParserSettings { Ordering = OptionOrdering.RequireOrder }
+		);
+
+		Assert.Equal( "help", SharedUtils.GetInformationalOption( parser.Parse( [ "--help", "--unknown" ] ) ) );
+		Assert.Null( SharedUtils.GetInformationalOption( parser.Parse( [ "--unknown", "--help" ] ) ) );
+		Assert.Equal( "version", SharedUtils.GetInformationalOption( parser.Parse( [ "-n", "--help", "--version" ] ) ) );
+		Assert.Null( SharedUtils.GetInformationalOption( parser.Parse( [ "child", "--version" ] ) ) );
+		Assert.Null( SharedUtils.GetInformationalOption( parser.Parse( [ "--", "--help" ] ) ) );
+	}
 
 	[Fact]
 	public void BasenamePreservesLegacyBehavior() {

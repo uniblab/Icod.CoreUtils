@@ -91,28 +91,10 @@ internal static class ShufEngine {
 		ShufOptions options,
 		CommandContext context
 	) {
-		var operand = 0 == options.Operands.Count ? "-" : options.Operands[0];
-		if ( "-" == operand ) {
-			if ( null == context.StandardInputStream ) {
-				throw new InvalidOperationException( "a binary standard-input stream was not supplied" );
-			}
-			await store.AppendRecordsAsync(
-				context.StandardInputStream,
-				options.Separator,
-				context.CancellationToken
-			).ConfigureAwait( false );
-			return;
-		}
-		await using var input = new FileStream(
-			operand,
-			FileMode.Open,
-			FileAccess.Read,
-			FileShare.Read,
-			bufferSize: StreamOperations.DefaultBufferSize,
-			FileOptions.Asynchronous | FileOptions.SequentialScan
-		);
+		var operand = new InputOperand( 0 == options.Operands.Count ? "-" : options.Operands[ 0 ] );
+		await using var input = InputSource.OpenBinary( operand, context );
 		await store.AppendRecordsAsync(
-			input,
+			input.BinaryStream!,
 			options.Separator,
 			context.CancellationToken
 		).ConfigureAwait( false );

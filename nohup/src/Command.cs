@@ -1,6 +1,8 @@
 namespace Icod.CoreUtils.Nohup;
 
 using System.Text;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.Processes;
 using Icod.Terminal;
 
@@ -11,10 +13,13 @@ public static class Command {
 	private const int DefaultInternalFailure = 125;
 	private const int PosixInternalFailure = 127;
 	private static readonly Encoding Utf8 = new UTF8Encoding( false );
-	private static readonly string[] LongOptionNames = [
-		"--help",
-		"--version"
-	];
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder, AllowLongOptionAbbreviations = true }
+	);
 
 	/// <summary>Runs GNU <c>nohup</c> asynchronously.</summary>
 	public static async Task<int> RunAsync(
@@ -41,53 +46,21 @@ public static class Command {
 		var files = outputFileProvider ?? SystemNohupOutputFileProvider.Instance;
 		var standardStreams = standardStreamStateProvider ?? SystemNohupStandardStreamStateProvider.Instance;
 		var openStandardOutput = standardOutputFactory ?? Console.OpenStandardOutput;
-		var operands = new List<string>();
-		if ( 0 < args.Length ) {
-			var token = args[ 0 ];
-			if ( "--" != token && token.StartsWith( "--", StringComparison.Ordinal ) ) {
-				var equals = token.IndexOf( '=' );
-				var prefix = 0 <= equals
-					? token[ ..equals ]
-					: token
-				;
-				var resolved = ResolveLongOption( prefix );
-				if ( null != resolved ) {
-					if ( 0 <= equals ) {
-						await WriteDiagnosticAsync(
-							stderr,
-							commandError,
-							$"nohup: option '{resolved}' doesn't allow an argument",
-							cancellationToken
-						).ConfigureAwait( false );
-						await WriteDiagnosticAsync(
-							stderr,
-							commandError,
-							"Try 'nohup --help' for more information.",
-							cancellationToken
-						).ConfigureAwait( false );
-						return internalFailure;
-					}
-					token = resolved;
-				}
-			}
-			if ( "--help" == token ) {
+		var parsed = Parser.Parse( args );
+		switch ( SharedUtils.GetInformationalOption( parsed ) ) {
+			case "help":
 				await WriteAsync( stdout, commandOutput, string.Concat( NormalizeLineEndings( HelpText ), Environment.NewLine ), cancellationToken ).ConfigureAwait( false );
 				return 0;
-			}
-			if ( "--version" == token ) {
+			case "version":
 				await WriteAsync( stdout, commandOutput, string.Concat( "nohup (Icod.CoreUtils) 9.11", Environment.NewLine ), cancellationToken ).ConfigureAwait( false );
 				return 0;
-			}
-			if ( "--" == token ) {
-				operands.AddRange( args.Skip( 1 ) );
-			} else if ( token.StartsWith( '-' ) && "-" != token ) {
-				await WriteDiagnosticAsync( stderr, commandError, $"nohup: unrecognized option '{token}'", cancellationToken ).ConfigureAwait( false );
-				await WriteDiagnosticAsync( stderr, commandError, "Try 'nohup --help' for more information.", cancellationToken ).ConfigureAwait( false );
-				return internalFailure;
-			} else {
-				operands.AddRange( args );
-			}
 		}
+		if ( !parsed.IsSuccess ) {
+			await WriteDiagnosticAsync( stderr, commandError, OptionDiagnosticFormatter.Format( "nohup", parsed.Errors[ 0 ] ), cancellationToken ).ConfigureAwait( false );
+			await WriteDiagnosticAsync( stderr, commandError, "Try 'nohup --help' for more information.", cancellationToken ).ConfigureAwait( false );
+			return internalFailure;
+		}
+		var operands = parsed.Operands;
 		if ( 0 == operands.Count ) {
 			await WriteDiagnosticAsync( stderr, commandError, "nohup: missing operand", cancellationToken ).ConfigureAwait( false );
 			await WriteDiagnosticAsync( stderr, commandError, "Try 'nohup --help' for more information.", cancellationToken ).ConfigureAwait( false );
@@ -310,28 +283,6 @@ public static class Command {
 		var bytes = Utf8.GetBytes( string.Concat( message, Environment.NewLine ) );
 		await stream.WriteAsync( bytes, cancellationToken ).ConfigureAwait( false );
 		await stream.FlushAsync( cancellationToken ).ConfigureAwait( false );
-	}
-
-	private static string? ResolveLongOption(
-		string prefix
-	) {
-		string? match = null;
-		foreach ( var candidate in LongOptionNames ) {
-			if ( !candidate.StartsWith(
-				prefix,
-				StringComparison.Ordinal
-			) ) {
-				continue;
-			}
-			if ( candidate == prefix ) {
-				return candidate;
-			}
-			if ( null != match ) {
-				return null;
-			}
-			match = candidate;
-		}
-		return match;
 	}
 
 	private static string NormalizeLineEndings( string value ) => "\n" == Environment.NewLine

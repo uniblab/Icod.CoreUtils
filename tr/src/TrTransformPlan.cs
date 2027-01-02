@@ -165,7 +165,7 @@ internal static class TrTransformPlanBuilder {
 
 	private static bool IsCaseClass( TrSetElement element ) =>
 		TrSetElementKind.CharacterClass == element.Kind
-		&& element.CharacterClass is TrCharacterClass.Lower or TrCharacterClass.Upper;
+		&& element.CharacterClass is "lower" or "upper";
 
 	private static void CompileTranslation(
 		TrOptions options,
@@ -256,8 +256,8 @@ internal static class TrTransformPlanBuilder {
 
 	private static void ApplyCaseClass(
 		byte[] translation,
-		TrCharacterClass sourceClass,
-		TrCharacterClass targetClass,
+		string sourceClass,
+		string targetClass,
 		TrByteLocale locale
 	) {
 		for ( var value = 0; value <= byte.MaxValue; value++ ) {
@@ -265,9 +265,9 @@ internal static class TrTransformPlanBuilder {
 			if ( !locale.IsMember( source, sourceClass ) ) {
 				continue;
 			}
-			translation[value] = sourceClass == TrCharacterClass.Lower && targetClass == TrCharacterClass.Upper
+			translation[value] = sourceClass == "lower" && targetClass == "upper"
 				? locale.ToUpper( source )
-				: sourceClass == TrCharacterClass.Upper && targetClass == TrCharacterClass.Lower
+				: sourceClass == "upper" && targetClass == "lower"
 					? locale.ToLower( source )
 					: source;
 		}

@@ -26,12 +26,62 @@ namespace Icod.CoreUtils.Shared;
 using System;
 using System.Collections.Generic;
 using Icod.CommandFramework.CommandLine;
+using Icod.CommandFramework.Diagnostics;
 using Expressions::Icod.CommandFramework.RegularExpressions;
 
 /// <summary>
 /// Shared helpers used by utilities.
 /// </summary>
 public static class SharedUtils {
+	/// <summary>Finds an informational request before the first malformed option, ignoring values and operands.</summary>
+	public static string? GetInformationalOption( OptionParseResult parsed ) {
+		ArgumentNullException.ThrowIfNull( parsed );
+		var firstError = parsed.Errors.FirstOrDefault()?.ArgumentIndex ?? int.MaxValue;
+		return parsed.Options.FirstOrDefault( option =>
+			option.ArgumentIndex < firstError && option.Definition.Key is "help" or "version"
+		)?.Definition.Key;
+	}
+
+	/// <summary>Handles GNU help, version and usage errors for commands that return one on invalid options.</summary>
+	/// <returns>The exit status, or null when the command should process its operands.</returns>
+	public static async ValueTask<int?> HandleStandardOptionsAsync(
+		OptionParseResult parsed,
+		string programName,
+		string version,
+		Func<TextWriter, CancellationToken, Task> printUsageAsync,
+		TextWriter output,
+		TextWriter error,
+		CancellationToken cancellationToken
+	) {
+		switch ( GetInformationalOption( parsed ) ) {
+			case "help":
+				await printUsageAsync( output, cancellationToken ).ConfigureAwait( false );
+				return 0;
+			case "version":
+				await output.WriteLineAsync( version.AsMemory(), cancellationToken ).ConfigureAwait( false );
+				return 0;
+		}
+		if ( parsed.IsSuccess ) {
+			return null;
+		}
+		var message = string.Concat(
+			OptionDiagnosticFormatter.Format( programName, parsed.Errors[ 0 ] ), Environment.NewLine,
+			"Try '", programName, " --help' for more information.", Environment.NewLine
+		);
+		await error.WriteAsync( message.AsMemory(), cancellationToken ).ConfigureAwait( false );
+		return 1;
+	}
+
+	/// <summary>Reports a prior failure even after cancellation, without masking it if the error stream is unavailable.</summary>
+	public static async ValueTask ReportFailureAsync( CommandContext context, string message ) {
+		ArgumentNullException.ThrowIfNull( context );
+		try {
+			await context.Diagnostics.ErrorAsync( message, CancellationToken.None ).ConfigureAwait( false );
+		} catch ( Exception exception ) when ( exception is IOException or InvalidOperationException ) {
+			// The original failure determines the exit status.
+		}
+	}
+
 	/// <summary>Formats a framework option error for a command that adds its own program prefix.</summary>
 	public static string FormatOptionErrorDetail( string programName, OptionParseError error ) {
 		var diagnostic = OptionDiagnosticFormatter.Format( programName, error );

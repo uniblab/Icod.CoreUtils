@@ -10,6 +10,7 @@ using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.Ordering;
+using Icod.CoreUtils.Shared.Text;
 using Icod.CommandFramework.Records;
 using Icod.CommandFramework.Temporary;
 
@@ -17,7 +18,6 @@ using Icod.CommandFramework.Temporary;
 public static class Command {
 	private const string VersionText = "uniq (Icod.CoreUtils) 1.0";
 	private static readonly UTF8Encoding Utf8 = new( false, false );
-	private static readonly UTF8Encoding StrictUtf8 = new( false, true );
 
 	/// <summary>Runs <c>uniq</c> synchronously with optional injected text streams.</summary>
 	/// <param name="args">The command-line arguments.</param>
@@ -226,12 +226,11 @@ public static class Command {
 	}
 
 	private static async Task<int> ExecuteAsync( UniqOptions options, CommandContext context ) {
-		ResolveCharacterLocale(
-			out var bytewiseCharacters,
-			out var characterCulture
-		);
-		options.BytewiseCharacters = bytewiseCharacters;
-		options.CharacterCulture = characterCulture;
+		var profile = CollationEnvironment.ResolveCharacterProfile();
+		options.BytewiseCharacters = profile.IsBytewise;
+		if ( options.IgnoreCase ) {
+			options.CaseComparer = new ByteCollationComparer( new SystemCollationProvider( profile ), ignoreCase: true );
+		}
 		var inputPath = await Icod.CoreUtils.Shared.FileSystem.Traversal.PathnameOperandExpander.ExpandSingularAsync(
 			options.InputPath,
 			cancellationToken: context.CancellationToken
@@ -421,46 +420,14 @@ public static class Command {
 		ByteRecord second,
 		UniqOptions options
 	) {
-		var left = ComparisonSlice( first.Content, options ).Span;
-		var right = ComparisonSlice( second.Content, options ).Span;
+		var left = ComparisonSlice( first.Content, options );
+		var right = ComparisonSlice( second.Content, options );
 		if ( left.Length != right.Length ) {
 			return false;
 		}
-		if ( !options.IgnoreCase ) {
-			return left.SequenceEqual( right );
-		}
-		if ( options.BytewiseCharacters ) {
-			return EqualsAsciiFolded( left, right );
-		}
-		try {
-			var leftText = StrictUtf8.GetString( left );
-			var rightText = StrictUtf8.GetString( right );
-			return 0 == ( options.CharacterCulture ?? CultureInfo.CurrentCulture ).CompareInfo.Compare(
-				leftText,
-				rightText,
-				CompareOptions.IgnoreCase
-			);
-		} catch ( DecoderFallbackException ) {
-			return EqualsAsciiFolded( left, right );
-		}
-	}
-
-	private static bool EqualsAsciiFolded(
-		ReadOnlySpan<byte> left,
-		ReadOnlySpan<byte> right
-	) {
-		for ( var index = 0; index < left.Length; index++ ) {
-			if ( FoldAscii( left[index] ) != FoldAscii( right[index] ) ) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private static byte FoldAscii( byte value ) {
-		return value is >= (byte)'A' and <= (byte)'Z'
-			? (byte)( value + ( (byte)'a' - (byte)'A' ) )
-			: value;
+		return options.CaseComparer is null
+			? left.Span.SequenceEqual( right.Span )
+			: 0 == options.CaseComparer.Compare( left, right );
 	}
 
 	private static ReadOnlyMemory<byte> ComparisonSlice(
@@ -510,12 +477,12 @@ public static class Command {
 	) {
 		if ( bytewise ) {
 			consumed = 1;
-			return bytes[index] is (byte)' ' or (byte)'\t';
+			return PosixByte.IsBlank( bytes[ index ] );
 		}
 		var status = Rune.DecodeFromUtf8( bytes[index..], out var rune, out consumed );
 		if ( status != OperationStatus.Done ) {
 			consumed = 1;
-			return bytes[index] is (byte)' ' or (byte)'\t';
+			return PosixByte.IsBlank( bytes[ index ] );
 		}
 		return Rune.IsWhiteSpace( rune );
 	}
@@ -551,66 +518,6 @@ public static class Command {
 		if ( method is DelimiterMethod.Append or DelimiterMethod.Both ) {
 			await writer.WriteSeparatorAsync( cancellationToken ).ConfigureAwait( false );
 		}
-	}
-
-	private static void ResolveCharacterLocale(
-		out bool bytewiseCharacters,
-		out CultureInfo? characterCulture
-	) {
-		var selected = FirstNonempty(
-			Environment.GetEnvironmentVariable( "LC_ALL" ),
-			Environment.GetEnvironmentVariable( "LC_CTYPE" ),
-			Environment.GetEnvironmentVariable( "LANG" )
-		);
-		if ( null == selected ) {
-			bytewiseCharacters = false;
-			characterCulture = CultureInfo.CurrentCulture;
-			return;
-		}
-		if ( string.Equals( selected, "C", StringComparison.OrdinalIgnoreCase )
-			|| string.Equals( selected, "POSIX", StringComparison.OrdinalIgnoreCase ) ) {
-			bytewiseCharacters = true;
-			characterCulture = null;
-			return;
-		}
-		if ( selected.StartsWith( "C.", StringComparison.OrdinalIgnoreCase )
-			|| selected.StartsWith( "C@", StringComparison.OrdinalIgnoreCase ) ) {
-			bytewiseCharacters = false;
-			characterCulture = CultureInfo.InvariantCulture;
-			return;
-		}
-		var normalized = NormalizeCultureName( selected );
-		try {
-			bytewiseCharacters = false;
-			characterCulture = CultureInfo.GetCultureInfo( normalized );
-		} catch ( CultureNotFoundException exception ) {
-			throw new NotSupportedException(
-				string.Concat( "unsupported character locale: ", selected ),
-				exception
-			);
-		}
-	}
-
-	private static string? FirstNonempty( params string?[] values ) {
-		foreach ( var value in values ) {
-			if ( !string.IsNullOrWhiteSpace( value ) ) {
-				return value.Trim();
-			}
-		}
-		return null;
-	}
-
-	private static string NormalizeCultureName( string value ) {
-		var end = value.Length;
-		var encoding = value.IndexOf( '.' );
-		if ( 0 <= encoding ) {
-			end = encoding;
-		}
-		var modifier = value.IndexOf( '@' );
-		if ( 0 <= modifier && modifier < end ) {
-			end = modifier;
-		}
-		return value[..end].Replace( '_', '-' );
 	}
 
 	private static bool TryGetRepeatedNonnegativeValue(
@@ -731,8 +638,8 @@ Filter adjacent matching records from INPUT, writing to OUTPUT.
 		public bool IgnoreCase { get; init; }
 		/// <summary>Gets or sets whether character operations use raw bytes.</summary>
 		public bool BytewiseCharacters { get; set; }
-		/// <summary>Gets or sets the culture used for character case folding.</summary>
-		public CultureInfo? CharacterCulture { get; set; }
+		/// <summary>Gets or sets the locale-aware comparer used by -i.</summary>
+		public ByteCollationComparer? CaseComparer { get; set; }
 		/// <summary>Gets the number of leading fields excluded from comparison.</summary>
 		public long SkipFields { get; init; }
 		/// <summary>Gets the number of leading characters excluded from comparison.</summary>

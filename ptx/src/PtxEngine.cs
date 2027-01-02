@@ -8,6 +8,7 @@ using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.Ordering;
 using Icod.CommandFramework.Records;
 using Icod.CommandFramework.Temporary;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Coordinates parameter files, context discovery, stable external ordering, and formatted output.</summary>
 internal static class PtxEngine {
@@ -102,7 +103,7 @@ internal static class PtxEngine {
 		try {
 			foreach ( var inputName in settings.InputFiles ) {
 				cancellationToken.ThrowIfCancellationRequested();
-				var operand = CreateInputOperand( inputName );
+				var operand = InputOperand.Create( inputName );
 				var statistics = new PtxFileStatistics(
 					operand.IsStandardInput ? string.Empty : inputName
 				);
@@ -244,11 +245,11 @@ internal static class PtxEngine {
 			var referenceEnd = start;
 			var contentStart = start;
 			if ( inputReference && currentStartsAtLineStart ) {
-				while ( referenceEnd < end && !PtxText.IsWhiteSpace( context[ referenceEnd ] ) ) {
+				while ( referenceEnd < end && !PosixByte.IsSpace( context[ referenceEnd ] ) ) {
 					referenceEnd++;
 				}
 				contentStart = referenceEnd;
-				while ( contentStart < end && PtxText.IsWhiteSpace( context[ contentStart ] ) ) {
+				while ( contentStart < end && PosixByte.IsSpace( context[ contentStart ] ) ) {
 					contentStart++;
 				}
 			}
@@ -272,9 +273,6 @@ internal static class PtxEngine {
 		return lines[ 0 ];
 	}
 
-	private static InputOperand CreateInputOperand( string? path ) =>
-		InputOperand.Create( string.IsNullOrEmpty( path ) ? "-" : path );
-
 	private static async Task<bool[]> CreateWordMapAsync(
 		PtxSettings settings,
 		CommandContext context
@@ -283,7 +281,7 @@ internal static class PtxEngine {
 		if ( null != settings.BreakFile ) {
 			Array.Fill( map, true );
 			await using var source = InputSource.OpenBinary(
-				CreateInputOperand( settings.BreakFile ),
+				InputOperand.Create( settings.BreakFile ),
 				context
 			);
 			var buffer = new byte[ 65_536 ];
@@ -307,11 +305,8 @@ internal static class PtxEngine {
 			return map;
 		}
 		if ( settings.GnuExtensions ) {
-			for ( var value = (byte)'A'; value <= (byte)'Z'; value++ ) {
-				map[ value ] = true;
-			}
-			for ( var value = (byte)'a'; value <= (byte)'z'; value++ ) {
-				map[ value ] = true;
+			for ( var value = 0; value < map.Length; value++ ) {
+				map[ value ] = PosixByte.IsLetter( (byte)value );
 			}
 		} else {
 			Array.Fill( map, true );
@@ -330,7 +325,7 @@ internal static class PtxEngine {
 		if ( null == path ) {
 			return null;
 		}
-		await using var source = InputSource.OpenBinary( CreateInputOperand( path ), context );
+		await using var source = InputSource.OpenBinary( InputOperand.Create( path ), context );
 		using var reader = new ByteRecordReader( source.BinaryStream!, RecordSeparator.LineFeed );
 		var values = new List<byte[]>();
 		while ( true ) {

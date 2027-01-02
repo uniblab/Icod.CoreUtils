@@ -1,5 +1,7 @@
 namespace Icod.CoreUtils.Tty;
 
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.Terminal;
 
 /// <summary>Implements GNU-compatible terminal-name reporting for standard input.</summary>
@@ -172,6 +174,15 @@ Print the file name of the terminal connected to standard input.
 
 /// <summary>Represents parsed <c>tty</c> command-line options.</summary>
 public sealed record TtyOptions {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "silent", 's', [ "silent", "quiet" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder }
+	);
+
 	/// <summary>Gets whether status-only output was requested.</summary>
 	public bool Silent { get; private init; }
 
@@ -187,37 +198,18 @@ public sealed record TtyOptions {
 	/// <exception cref="TtyUsageException">An option or operand is invalid.</exception>
 	public static TtyOptions Parse( IReadOnlyList<string> args ) {
 		ArgumentNullException.ThrowIfNull( args );
-		var silent = false;
-		var help = false;
-		var version = false;
-		var parsingOptions = true;
-		foreach ( var argument in args ) {
-			if ( parsingOptions && argument == "--" ) {
-				parsingOptions = false;
-				continue;
-			}
-			if ( parsingOptions && argument is "-s" or "--silent" or "--quiet" ) {
-				silent = true;
-				continue;
-			}
-			if ( parsingOptions && argument == "--help" ) {
-				help = true;
-				continue;
-			}
-			if ( parsingOptions && argument == "--version" ) {
-				version = true;
-				continue;
-			}
-			if ( parsingOptions && argument.StartsWith( '-' ) ) {
-				throw new TtyUsageException(
-					string.Concat( "unrecognized option '", argument, "'" )
-				);
-			}
-			throw new TtyUsageException(
-				string.Concat( "extra operand '", argument, "'" )
-			);
+		var parsed = Parser.Parse( args );
+		if ( !parsed.IsSuccess ) {
+			throw new TtyUsageException( SharedUtils.FormatOptionErrorDetail( "tty", parsed.Errors[ 0 ] ) );
 		}
-		return new TtyOptions { Silent = silent, Help = help, Version = version };
+		if ( parsed.Operands.Count > 0 ) {
+			throw new TtyUsageException( string.Concat( "extra operand '", parsed.Operands[ 0 ], "'" ) );
+		}
+		return new TtyOptions {
+			Silent = parsed.HasOption( "silent" ),
+			Help = parsed.HasOption( "help" ),
+			Version = parsed.HasOption( "version" )
+		};
 	}
 }
 

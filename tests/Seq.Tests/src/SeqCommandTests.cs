@@ -7,6 +7,13 @@ using Xunit;
 
 public sealed class SeqCommandTests {
 	[Fact]
+	public async Task NegativeOperandsKeepTheirSignsAcrossOptionPermutation() {
+		var result = await RunAsync( [ "-1", "-s,", "-1", "-3" ] );
+		Assert.Equal( 0, result.ExitCode );
+		Assert.Equal( string.Concat( "-1,-2,-3", Environment.NewLine ), result.Output );
+	}
+
+	[Fact]
 	public async Task SupportsAllSynopsisFormsAndDescendingRanges() {
 		var lastOnly = await RunAsync(
 			new string[] { "3" }

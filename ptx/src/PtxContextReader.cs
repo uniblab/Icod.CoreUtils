@@ -1,7 +1,9 @@
 namespace Icod.CoreUtils.Ptx;
 
 using System.Runtime.CompilerServices;
+using Icod.CommandFramework.IO;
 using Icod.CommandFramework.Records;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Streams default GNU sentence contexts, traditional line contexts, or custom-regexp contexts.</summary>
 internal static class PtxContextReader {
@@ -252,7 +254,7 @@ internal static class PtxContextReader {
 		CancellationToken cancellationToken
 	) {
 		using var destination = new MemoryStream();
-		await source.CopyToAsync( destination, cancellationToken ).ConfigureAwait( false );
+		await StreamOperations.CopyAsync( source, destination, cancellationToken: cancellationToken ).ConfigureAwait( false );
 		return destination.ToArray();
 	}
 
@@ -268,7 +270,7 @@ internal static class PtxContextReader {
 
 	private static ReadOnlySpan<byte> TrimTrailingWhitespace( ReadOnlySpan<byte> value ) {
 		var end = value.Length;
-		while ( 0 < end && PtxText.IsWhiteSpace( value[ end - 1 ] ) ) {
+		while ( 0 < end && PosixByte.IsSpace( value[ end - 1 ] ) ) {
 			end--;
 		}
 		return value[ ..end ];
@@ -279,7 +281,7 @@ internal static class PtxContextReader {
 		int start,
 		int end
 	) {
-		while ( start < end && PtxText.IsWhiteSpace( value[ end - 1 ] ) ) {
+		while ( start < end && PosixByte.IsSpace( value[ end - 1 ] ) ) {
 			end--;
 		}
 		return end;
@@ -290,7 +292,7 @@ internal static class PtxContextReader {
 		int start,
 		int end
 	) {
-		while ( start < end && PtxText.IsWhiteSpace( value[ end - 1 ] ) ) {
+		while ( start < end && PosixByte.IsSpace( value[ end - 1 ] ) ) {
 			end--;
 		}
 		return end;
@@ -301,7 +303,7 @@ internal static class PtxContextReader {
 		while (
 			end < source.Length
 			&& (byte)'\n' != source[ end ]
-			&& !PtxText.IsWhiteSpace( source[ end ] )
+			&& !PosixByte.IsSpace( source[ end ] )
 		) {
 			end++;
 		}
@@ -356,13 +358,4 @@ internal static class PtxContextReader {
 
 	private static bool IsSentenceSuffixWhitespace( byte value ) => value is
 		(byte)' ' or (byte)'\t' or (byte)'\n';
-}
-
-/// <summary>Provides shared byte classifications used by input processing and formatting.</summary>
-internal static class PtxText {
-	/// <summary>Determines whether a byte is one of the C-locale whitespace bytes used by GNU <c>ptx</c>.</summary>
-	/// <param name="value">The byte.</param>
-	/// <returns><see langword="true"/> for space, tab, line feed, vertical tab, form feed, or carriage return.</returns>
-	internal static bool IsWhiteSpace( byte value ) => value is
-		(byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\v' or (byte)'\f' or (byte)'\r';
 }

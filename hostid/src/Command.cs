@@ -1,5 +1,7 @@
 namespace Icod.CoreUtils.HostId;
 
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.Host;
 
 /// <summary>Provides the command boundary for GNU-compatible host identification.</summary>
@@ -110,6 +112,14 @@ Print the numeric identifier (in hexadecimal) for the current host.
 
 /// <summary>Represents parsed <c>hostid</c> command-line options.</summary>
 public sealed record HostIdOptions {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder }
+	);
+
 	/// <summary>Gets whether help was requested.</summary>
 	public bool Help { get; private init; }
 
@@ -122,32 +132,17 @@ public sealed record HostIdOptions {
 	/// <exception cref="HostIdUsageException">An option or operand is invalid.</exception>
 	public static HostIdOptions Parse( IReadOnlyList<string> args ) {
 		ArgumentNullException.ThrowIfNull( args );
-		var help = false;
-		var version = false;
-		var optionParsing = true;
-		foreach ( var argument in args ) {
-			if ( optionParsing && argument == "--" ) {
-				optionParsing = false;
-				continue;
-			}
-			if ( optionParsing && argument == "--help" ) {
-				help = true;
-				continue;
-			}
-			if ( optionParsing && argument == "--version" ) {
-				version = true;
-				continue;
-			}
-			if ( optionParsing && argument.StartsWith( '-' ) ) {
-				throw new HostIdUsageException(
-					string.Concat( "unrecognized option '", argument, "'" )
-				);
-			}
-			throw new HostIdUsageException(
-				string.Concat( "extra operand '", argument, "'" )
-			);
+		var parsed = Parser.Parse( args );
+		if ( !parsed.IsSuccess ) {
+			throw new HostIdUsageException( SharedUtils.FormatOptionErrorDetail( "hostid", parsed.Errors[ 0 ] ) );
 		}
-		return new HostIdOptions { Help = help, Version = version };
+		if ( parsed.Operands.Count > 0 ) {
+			throw new HostIdUsageException( string.Concat( "extra operand '", parsed.Operands[ 0 ], "'" ) );
+		}
+		return new HostIdOptions {
+			Help = parsed.HasOption( "help" ),
+			Version = parsed.HasOption( "version" )
+		};
 	}
 }
 

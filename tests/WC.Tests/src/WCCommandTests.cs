@@ -6,6 +6,18 @@ using WcCommand = Icod.CoreUtils.WC.Command;
 using Xunit;
 
 public sealed class WcCommandTests {
+	[Fact]
+	public async Task FilesZeroFromAcceptsAnUnterminatedFinalName() {
+		var path = await CreateFileAsync( "line\n", "last name" );
+		try {
+			var result = await RunAsync( [ "--files0-from=-", "-l" ], Encoding.UTF8.GetBytes( path ) );
+			Assert.Equal( 0, result.ExitCode );
+			Assert.Contains( $"1 {path}", result.Output );
+		} finally {
+			File.Delete( path );
+		}
+	}
+
 
 	[Fact]
 	public async Task DefaultStandardInputUsesTraditionalFieldWidths() {

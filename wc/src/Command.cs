@@ -9,6 +9,7 @@ using System.Text;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.IO;
+using Icod.CommandFramework.Records;
 using Icod.CommandFramework.Text;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 
@@ -673,26 +674,9 @@ public static class Command {
 			listOperand,
 			context
 		);
-		using var reader = new DelimitedByteRecordReader(
-			listSource.BinaryStream!,
-			separator: 0
-		);
-
-		while ( true ) {
-			var record = await reader.ReadAsync(
-				context.CancellationToken
-			).ConfigureAwait( false );
-			if ( null == record ) {
-				break;
-			}
-			var length = (
-				0 < record.Length
-				&& 0 == record[ ^1 ]
-			)
-				? record.Length - 1
-				: record.Length
-			;
-			if ( 0 == length ) {
+		using var reader = new ByteRecordReader( listSource.BinaryStream!, RecordSeparator.Null );
+		while ( await reader.ReadAsync( context.CancellationToken ).ConfigureAwait( false ) is { } record ) {
+			if ( record.Content.IsEmpty ) {
 				await context.StandardError.WriteLineAsync(
 					"wc: invalid zero-length file name"
 				).ConfigureAwait( false );
@@ -700,11 +684,7 @@ public static class Command {
 				continue;
 			}
 
-			var name = Encoding.UTF8.GetString(
-				record,
-				0,
-				length
-			);
+			var name = Encoding.UTF8.GetString( record.Content.Span );
 			if (
 				listOperand.IsStandardInput
 				&& "-" == name

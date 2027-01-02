@@ -1,9 +1,21 @@
 namespace Icod.CoreUtils.NProc;
 
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using System.Globalization;
 
 /// <summary>Represents parsed <c>nproc</c> command-line options.</summary>
 public sealed record NProcOptions {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "all", null, [ "all" ] ),
+			new OptionDefinition( "ignore", null, [ "ignore" ], OptionValueArity.Required ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder }
+	);
+
 	/// <summary>Gets whether all installed processors are requested.</summary>
 	public bool All { get; private init; }
 
@@ -22,50 +34,22 @@ public sealed record NProcOptions {
 	/// <exception cref="NProcUsageException">An option or operand is invalid.</exception>
 	public static NProcOptions Parse( IReadOnlyList<string> args ) {
 		ArgumentNullException.ThrowIfNull( args );
-		var all = false;
+		var parsed = Parser.Parse( args );
+		if ( !parsed.IsSuccess ) {
+			throw new NProcUsageException( SharedUtils.FormatOptionErrorDetail( "nproc", parsed.Errors[ 0 ] ) );
+		}
+		if ( parsed.Operands.Count > 0 ) {
+			throw new NProcUsageException( string.Concat( "extra operand '", parsed.Operands[ 0 ], "'" ) );
+		}
 		var ignore = 0UL;
-		var help = false;
-		var version = false;
-		var optionParsing = true;
-		for ( var index = 0; index < args.Count; index++ ) {
-			var argument = args[index];
-			if ( optionParsing && argument == "--" ) {
-				optionParsing = false;
-				continue;
-			}
-			if ( optionParsing && argument == "--all" ) {
-				all = true;
-				continue;
-			}
-			if ( optionParsing && argument == "--help" ) {
-				help = true;
-				continue;
-			}
-			if ( optionParsing && argument == "--version" ) {
-				version = true;
-				continue;
-			}
-			if ( optionParsing && argument.StartsWith( "--ignore=", StringComparison.Ordinal ) ) {
-				ignore = ParseIgnore( argument[9..] );
-				continue;
-			}
-			if ( optionParsing && argument == "--ignore" ) {
-				if ( ++index >= args.Count ) {
-					throw new NProcUsageException( "option '--ignore' requires an argument" );
-				}
-				ignore = ParseIgnore( args[index] );
-				continue;
-			}
-			if ( optionParsing && argument.StartsWith( '-' ) ) {
-				throw new NProcUsageException( string.Concat( "unrecognized option '", argument, "'" ) );
-			}
-			throw new NProcUsageException( string.Concat( "extra operand '", argument, "'" ) );
+		foreach ( var option in parsed.GetOccurrences( "ignore" ) ) {
+			ignore = ParseIgnore( option.Value! );
 		}
 		return new NProcOptions {
-			All = all,
+			All = parsed.HasOption( "all" ),
 			Ignore = ignore,
-			Help = help,
-			Version = version
+			Help = parsed.HasOption( "help" ),
+			Version = parsed.HasOption( "version" )
 		};
 	}
 

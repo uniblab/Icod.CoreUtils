@@ -97,12 +97,9 @@ public static class Command {
 		ArgumentNullException.ThrowIfNull( args );
 		ArgumentNullException.ThrowIfNull( context );
 		var output = context.StandardOutput;
-		var error = context.StandardError;
 		var cancellationToken = context.CancellationToken;
 		if ( !InstallArgumentParser.TryParse( args, out var options, out var parseError ) ) {
-			await error.WriteLineAsync( string.Concat( "install: ", parseError ) ).ConfigureAwait( false );
-			await error.WriteLineAsync( "Try 'install --help' for more information." ).ConfigureAwait( false );
-			return 1;
+			return await UsageErrorAsync( context, parseError ?? "invalid arguments" ).ConfigureAwait( false );
 		}
 		if ( options.ShowHelp ) {
 			await WriteUsageAsync( output, cancellationToken ).ConfigureAwait( false );
@@ -123,12 +120,11 @@ public static class Command {
 				identityProvider,
 				transactionFileSystem,
 				securityContextProvider,
-				output,
-				error
+				context
 			);
 			return await engine.ExecuteAsync( options, cancellationToken ).ConfigureAwait( false );
 		} catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested ) {
-			await error.WriteLineAsync( "install: operation cancelled" ).ConfigureAwait( false );
+			await context.Diagnostics.ErrorAsync( "operation cancelled" ).ConfigureAwait( false );
 			return 1;
 		} catch ( Exception exception ) when (
 			exception is IOException
@@ -137,9 +133,17 @@ public static class Command {
 				or NotSupportedException
 				or System.Security.SecurityException
 		) {
-			await error.WriteLineAsync( string.Concat( "install: ", exception.Message ) ).ConfigureAwait( false );
+			await context.Diagnostics.ErrorAsync( exception.Message ).ConfigureAwait( false );
 			return 1;
 		}
+	}
+
+	internal static async ValueTask<int> UsageErrorAsync( CommandContext context, string message ) {
+		await context.Diagnostics.ErrorAsync( message ).ConfigureAwait( false );
+		await context.StandardError.WriteLineAsync(
+			string.Concat( "Try '", context.ProgramName, " --help' for more information." )
+		).ConfigureAwait( false );
+		return 1;
 	}
 
 	private static async ValueTask ExpandSourceOperandsAsync(

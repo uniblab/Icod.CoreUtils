@@ -20,7 +20,7 @@ internal sealed class TrSetElement {
 		TrSetElementKind kind,
 		byte first,
 		byte last,
-		TrCharacterClass characterClass,
+		string characterClass,
 		ulong repeatCount,
 		bool indefinite
 	) {
@@ -42,7 +42,7 @@ internal sealed class TrSetElement {
 	public byte Last { get; }
 
 	/// <summary>Gets the character class for a class construct.</summary>
-	public TrCharacterClass CharacterClass { get; }
+	public string CharacterClass { get; }
 
 	/// <summary>Gets the explicit repeat count.</summary>
 	public ulong RepeatCount { get; }
@@ -57,7 +57,7 @@ internal sealed class TrSetElement {
 		TrSetElementKind.Literal,
 		value,
 		value,
-		default,
+		string.Empty,
 		1,
 		false
 	);
@@ -70,7 +70,7 @@ internal sealed class TrSetElement {
 		TrSetElementKind.Range,
 		first,
 		last,
-		default,
+		string.Empty,
 		checked( (ulong)( last - first ) + 1UL ),
 		false
 	);
@@ -78,7 +78,7 @@ internal sealed class TrSetElement {
 	/// <summary>Creates a character-class construct.</summary>
 	/// <param name="value">The character class.</param>
 	/// <returns>The construct.</returns>
-	public static TrSetElement Class( TrCharacterClass value ) => new(
+	public static TrSetElement Class( string value ) => new(
 		TrSetElementKind.CharacterClass,
 		0,
 		0,
@@ -94,7 +94,7 @@ internal sealed class TrSetElement {
 		TrSetElementKind.EquivalenceClass,
 		value,
 		value,
-		default,
+		string.Empty,
 		1,
 		false
 	);
@@ -108,7 +108,7 @@ internal sealed class TrSetElement {
 		TrSetElementKind.Repeat,
 		value,
 		value,
-		default,
+		string.Empty,
 		count,
 		indefinite
 	);

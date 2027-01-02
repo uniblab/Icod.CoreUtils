@@ -23,6 +23,7 @@ namespace Icod.CoreUtils.Shared.Ordering;
 
 using System.Globalization;
 using System.Text;
+using Icod.CoreUtils.Shared.Text;
 
 /// <summary>Compares byte sequences according to a resolved collation profile.</summary>
 /// <remarks>
@@ -85,18 +86,12 @@ public sealed class ByteCollationComparer : IComparer<ReadOnlyMemory<byte>> {
 	) {
 		var count = Math.Min( left.Length, right.Length );
 		for ( var index = 0; index < count; index++ ) {
-			var leftByte = FoldAscii( left[index] );
-			var rightByte = FoldAscii( right[index] );
+			var leftByte = PosixByte.ToLower( left[index] );
+			var rightByte = PosixByte.ToLower( right[index] );
 			if ( leftByte != rightByte ) {
 				return leftByte < rightByte ? -1 : 1;
 			}
 		}
 		return left.Length.CompareTo( right.Length );
-	}
-
-	private static byte FoldAscii( byte value ) {
-		return value is >= (byte)'A' and <= (byte)'Z'
-			? (byte)( value + ( (byte)'a' - (byte)'A' ) )
-			: value;
 	}
 }

@@ -6,6 +6,23 @@ using Xunit;
 
 public sealed class NumFmtCommandTests {
 	[Fact]
+	public async Task RecordBoundariesPreserveUnicodeAndAnUnterminatedFinalField() {
+		var header = string.Concat( new string( 'a', 65535 ), "𝄞" );
+		var result = await RunAsync( [ "-z", "--header", "--to=si" ], string.Concat( header, "\0", "1000" ) );
+
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( string.Concat( header, "\0", "1.0k" ), result.Output );
+	}
+
+	[Fact]
+	public async Task DelimiterValueIsConsumedInsideAnOptionCluster() {
+		var result = await RunAsync( [ "-zd,", "--field=2", "--to=si" ], "x,1000\0y,2000" );
+
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( "x,1.0k\0y,2.0k", result.Output );
+	}
+
+	[Fact]
 	public void NumberFormattingDoesNotDependOnDotNetRegex() {
 		Assert.DoesNotContain(
 			typeof( Command ).Assembly.GetReferencedAssemblies(),

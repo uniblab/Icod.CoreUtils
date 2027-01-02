@@ -2,6 +2,7 @@ namespace Icod.CoreUtils.MkTemp;
 
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
+using Icod.CoreUtils.Shared;
 using Icod.CommandFramework.Temporary;
 
 /// <summary>Implements <c>mktemp [OPTION]... [TEMPLATE]</c> with secure temporary-file and directory creation.</summary>
@@ -228,7 +229,7 @@ public static class Command {
 			} catch ( Exception exception ) when ( IsExpectedOutputException( exception ) ) {
 				CleanupCreatedObject( creator, creation );
 				if ( !options.Quiet ) {
-					await WriteDiagnosticWithoutCancellationAsync(
+					await SharedUtils.ReportFailureAsync(
 						context,
 						exception.Message
 					).ConfigureAwait( false );
@@ -238,7 +239,7 @@ public static class Command {
 		} catch ( OperationCanceledException ) when ( context.CancellationToken.IsCancellationRequested ) {
 			return CommandExitCodes.Canceled;
 		} catch ( Exception exception ) when ( IsExpectedFileSystemException( exception ) ) {
-			await WriteDiagnosticWithoutCancellationAsync( context, exception.Message ).ConfigureAwait( false );
+			await SharedUtils.ReportFailureAsync( context, exception.Message ).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
 		}
 	}
@@ -434,20 +435,6 @@ public static class Command {
 			string.Concat( string.Join( Environment.NewLine, lines ), Environment.NewLine ).AsMemory(),
 			cancellationToken
 		);
-	}
-
-	private static async Task WriteDiagnosticWithoutCancellationAsync(
-		CommandContext context,
-		string message
-	) {
-		try {
-			await context.Diagnostics.ErrorAsync(
-				message,
-				CancellationToken.None
-			).ConfigureAwait( false );
-		} catch ( Exception exception ) when ( IsExpectedOutputException( exception ) ) {
-			// The original operation has already failed and diagnostics cannot be written.
-		}
 	}
 
 	private sealed record ParsedOptions(

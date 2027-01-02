@@ -21,6 +21,7 @@
 
 using Path = global::System.IO.Path;
 using Icod.CommandFramework.FileSystem.Metadata;
+using Icod.CommandFramework.FileSystem.RecursiveMutation;
 using Icod.CommandFramework.FileSystem.Traversal;
 
 namespace Icod.CoreUtils.Shared.FileSystem.Usage;
@@ -75,7 +76,7 @@ public sealed class DiskUsageCalculation {
 public sealed class DiskUsageCalculator {
 	private readonly IFileSystemMetadataProvider metadataProvider;
 	private readonly IReadOnlyFileSystemProvider readOnlyProvider;
-	private readonly HashSet<FileSystemEntryIdentity> countedLinks = new();
+	private readonly HardLinkIdentityTracker countedLinks = new();
 
 	/// <summary>Initializes a calculator over injectable providers.</summary>
 	public DiskUsageCalculator(
@@ -189,11 +190,9 @@ public sealed class DiskUsageCalculator {
 			&& !options.CountLinks
 			&& metadata.LinkCount.IsAvailable
 			&& metadata.LinkCount.GetRequiredValue() > 1
-			&& metadata.EntryIdentity.IsAvailable
+			&& countedLinks.Track( metadata.EntryIdentity, entry.AccessPath, null, out _ ) == HardLinkIdentityDisposition.Repeated
 		) {
-			if ( !countedLinks.Add( metadata.EntryIdentity ) ) {
-				return new ValueAndTime( 0, time );
-			}
+			return new ValueAndTime( 0, time );
 		}
 		var value = options.Inodes
 			? 1UL
