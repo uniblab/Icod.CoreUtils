@@ -54,13 +54,17 @@ Defines the authoritative standalone-command/project map used by distribution an
 
 ### `VerifyLocalPackage.ps1`
 
-Requires the expected `Icod.CoreUtils.<version>.nupkg`, then verifies its NuGet
-package ID and version against the centralized repository version. It also
-requires `Icod.Expressions.dll` in the packaged .NET tool runtime payload.
+Checks the ID and version of `Icod.CoreUtils.<version>.nupkg` and compares its
+authors, copyright and license expression with the router project. The NuGet
+manifest must select the root `README.md`, whose bytes must match the file
+shown on GitHub. The router's own `coreutils/README.md` is a separate command
+manual. The tool payload must also contain `Icod.Expressions.dll`.
 
 ### `VerifyDistribution.ps1`
 
-Performs the full distribution gate for the active host: build, test, package, install, and exercise the router and standalone commands according to the repository's platform rules.
+Builds and tests the solution, packs the tool and runs `VerifyLocalPackage.ps1`
+before installing the package. It exercises the router and standalone commands
+according to the active platform's rules.
 
 ### `BuildReleaseArchive.ps1`
 

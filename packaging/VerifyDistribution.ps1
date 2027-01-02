@@ -356,9 +356,7 @@ try {
     )
 
     $routerPackagePath = Join-Path $packageDirectory "$routerPackageId.$routerVersion.nupkg"
-    if (-not (Test-Path -LiteralPath $routerPackagePath -PathType Leaf)) {
-        throw "Router package '$routerPackagePath' was not produced."
-    }
+    & (Join-Path $PSScriptRoot 'VerifyLocalPackage.ps1') -ArtifactDirectory $packageDirectory
 
     $requiredPackageFiles = @('coreutils.dll', 'Icod.Expressions.dll')
     foreach ($commandName in $commandNames) {
