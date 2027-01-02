@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
+using Icod.CommandFramework.FileSystem;
 using Icod.CommandFramework.FileSystem.Metadata;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 using Icod.CoreUtils.Shared.FileSystem.Usage;
@@ -56,16 +56,18 @@ public static class Command {
 			return 2;
 		}
 		if ( options.Synchronize ) {
-			if ( OperatingSystem.IsWindows() ) {
-				await stderr.WriteLineAsync( "df: --sync is not supported on Windows" ).ConfigureAwait( false );
-				return 1;
-			}
 			try {
-				cancellationToken.ThrowIfCancellationRequested();
-				SyncFileSystems();
-			} catch ( Exception exception ) when (
-				exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
-			) {
+				var result = await SystemFileSystemOperations.Instance.FlushAllFileSystemsAsync(
+					cancellationToken
+				).ConfigureAwait( false );
+				if ( !result.Succeeded ) {
+					var diagnostic = !result.Supported && OperatingSystem.IsWindows()
+						? "df: --sync is not supported on Windows"
+						: string.Concat( "df: cannot synchronize file systems: ", result.Message );
+					await stderr.WriteLineAsync( diagnostic ).ConfigureAwait( false );
+					return 1;
+				}
+			} catch ( BadImageFormatException exception ) {
 				await stderr.WriteLineAsync( $"df: cannot synchronize file systems: {exception.Message}" ).ConfigureAwait( false );
 				return 1;
 			}
@@ -240,9 +242,6 @@ public static class Command {
 		}
 		await output.WriteLineAsync().ConfigureAwait( false );
 	}
-
-	[DllImport( "libc", EntryPoint = "sync" )]
-	private static extern void SyncFileSystems();
 
 	private static async Task PrintHelpAsync( TextWriter output ) {
 		await output.WriteLineAsync( "Usage: df [OPTION]... [FILE]..." ).ConfigureAwait( false );

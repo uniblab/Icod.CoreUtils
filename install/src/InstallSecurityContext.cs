@@ -2,6 +2,7 @@ namespace Icod.CoreUtils.Install;
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Icod.CommandFramework.Platform;
 
 /// <summary>Provides the SELinux-context operations required by <c>install</c>.</summary>
 internal interface IInstallSecurityContextProvider {
@@ -51,6 +52,7 @@ internal interface IInstallSecurityContextProvider {
 
 /// <summary>Implements SELinux labeling through <c>libselinux</c> without invoking host utilities.</summary>
 internal sealed class SystemInstallSecurityContextProvider : IInstallSecurityContextProvider {
+	private readonly ISelinuxPlatform platform = new NativeSelinuxPlatform();
 	private const int NoData = 61;
 	private const uint DirectoryMode = 0x4000;
 	private const uint RegularFileMode = 0x8000;
@@ -62,14 +64,22 @@ internal sealed class SystemInstallSecurityContextProvider : IInstallSecurityCon
 	}
 
 	/// <inheritdoc/>
-	public bool IsEnabled => IsSelinuxEnabled();
+	public bool IsEnabled => this.platform.IsEnabled( out _ );
 
 	/// <inheritdoc/>
 	public ValueTask<string?> GetContextAsync( string path, CancellationToken cancellationToken = default ) {
 		ArgumentException.ThrowIfNullOrWhiteSpace( path );
 		cancellationToken.ThrowIfCancellationRequested();
-		if ( !IsSelinuxEnabled() ) return ValueTask.FromResult<string?>( null );
-		return ValueTask.FromResult( ReadContext( path ) );
+		if ( !this.IsEnabled ) {
+			return ValueTask.FromResult<string?>( null );
+		}
+		if ( this.platform.TryGetFileContext( path, true, out var context, out var error ) ) {
+			return ValueTask.FromResult<string?>( string.IsNullOrEmpty( context ) ? null : context );
+		}
+		if ( NoData == error ) {
+			return ValueTask.FromResult<string?>( null );
+		}
+		throw CreateIOException( "getfilecon", path, error );
 	}
 
 	/// <inheritdoc/>
@@ -80,7 +90,9 @@ internal sealed class SystemInstallSecurityContextProvider : IInstallSecurityCon
 	) {
 		ArgumentException.ThrowIfNullOrWhiteSpace( destinationPath );
 		cancellationToken.ThrowIfCancellationRequested();
-		if ( !IsSelinuxEnabled() ) return ValueTask.FromResult<string?>( null );
+		if ( !this.IsEnabled ) {
+			return ValueTask.FromResult<string?>( null );
+		}
 		return ValueTask.FromResult( MatchContext( destinationPath, targetIsDirectory ) );
 	}
 
@@ -99,7 +111,9 @@ internal sealed class SystemInstallSecurityContextProvider : IInstallSecurityCon
 		ArgumentException.ThrowIfNullOrWhiteSpace( destinationPath );
 		ArgumentException.ThrowIfNullOrWhiteSpace( stagingPath );
 		cancellationToken.ThrowIfCancellationRequested();
-		if ( !IsSelinuxEnabled() ) return;
+		if ( !this.IsEnabled ) {
+			return;
+		}
 
 		string? requestedContext;
 		if ( preserveSourceContext ) {
@@ -119,33 +133,10 @@ internal sealed class SystemInstallSecurityContextProvider : IInstallSecurityCon
 			return;
 		}
 
-		if ( requestedContext is null ) RemoveContext( stagingPath );
-		else SetContext( stagingPath, requestedContext );
-	}
-
-	private static bool IsSelinuxEnabled() {
-		if ( !OperatingSystem.IsLinux() ) return false;
-		try {
-			return NativeMethods.IsSelinuxEnabled() > 0;
-		} catch ( DllNotFoundException ) {
-			return false;
-		} catch ( EntryPointNotFoundException ) {
-			return false;
-		}
-	}
-
-	private static string? ReadContext( string path ) {
-		IntPtr context = IntPtr.Zero;
-		try {
-			var length = NativeMethods.GetFileContext( path, out context );
-			if ( length < 0 ) {
-				var error = Marshal.GetLastPInvokeError();
-				if ( error == NoData ) return null;
-				throw CreateIOException( "getfilecon", path, error );
-			}
-			return DecodeContext( context );
-		} finally {
-			if ( context != IntPtr.Zero ) NativeMethods.FreeContext( context );
+		if ( requestedContext is null ) {
+			RemoveContext( stagingPath );
+		} else if ( !this.platform.TrySetFileContext( stagingPath, requestedContext, true, out var error ) ) {
+			throw CreateIOException( "setfilecon", stagingPath, error );
 		}
 	}
 
@@ -171,12 +162,6 @@ internal sealed class SystemInstallSecurityContextProvider : IInstallSecurityCon
 		return string.IsNullOrEmpty( value ) ? null : value;
 	}
 
-	private static void SetContext( string path, string context ) {
-		if ( NativeMethods.SetFileContext( path, context ) != 0 ) {
-			throw CreateIOException( "setfilecon", path, Marshal.GetLastPInvokeError() );
-		}
-	}
-
 	private static void RemoveContext( string path ) {
 		if ( NativeMethods.RemoveExtendedAttribute( path, "security.selinux" ) == 0 ) return;
 		var error = Marshal.GetLastPInvokeError();
@@ -191,15 +176,6 @@ internal sealed class SystemInstallSecurityContextProvider : IInstallSecurityCon
 
 	private static class NativeMethods {
 		private const string SelinuxLibrary = "libselinux.so.1";
-
-		[DllImport( SelinuxLibrary, EntryPoint = "is_selinux_enabled", SetLastError = true )]
-		public static extern int IsSelinuxEnabled();
-
-		[DllImport( SelinuxLibrary, EntryPoint = "getfilecon", SetLastError = true, CharSet = CharSet.Ansi )]
-		public static extern int GetFileContext( string path, out IntPtr context );
-
-		[DllImport( SelinuxLibrary, EntryPoint = "setfilecon", SetLastError = true, CharSet = CharSet.Ansi )]
-		public static extern int SetFileContext( string path, string context );
 
 		[DllImport( SelinuxLibrary, EntryPoint = "matchpathcon", SetLastError = true, CharSet = CharSet.Ansi )]
 		public static extern int MatchPathContext( string path, uint mode, out IntPtr context );

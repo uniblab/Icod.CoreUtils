@@ -53,6 +53,54 @@ public sealed class CommandTests {
 		Assert.Equal( "new", File.ReadAllText( destination ) );
 	}
 
+	/// <summary>Tests simple, numbered and existing modes against a gap in the numbered backups.</summary>
+	[Theory]
+	[InlineData( "--backup=existing", ".~1~" )]
+	[InlineData( "--backup=nil", ".~1~" )]
+	[InlineData( "--backup=numbered", ".~1~" )]
+	[InlineData( "--backup=simple", ".old" )]
+	[InlineData( "-bS.old", ".~1~" )]
+	public async Task ChoosesBackupWithExistingHigherNumber( string option, string suffix ) {
+		using var temporary = new TemporaryDirectory();
+		var source = System.IO.Path.Combine( temporary.Path, "source" );
+		var destination = System.IO.Path.Combine( temporary.Path, "destination" );
+		await File.WriteAllTextAsync( source, "new" );
+		await File.WriteAllTextAsync( destination, "old" );
+		await File.WriteAllTextAsync( string.Concat( destination, ".~2~" ), "earlier" );
+		var status = await LnCommand.RunAsync(
+			[ option, "--suffix=.old", source, destination ],
+			new CommandContext( "ln", TextReader.Null, TextWriter.Null, new StringWriter() )
+		);
+		Assert.Equal( CommandExitCodes.Success, status );
+		Assert.Equal( "new", await File.ReadAllTextAsync( destination ) );
+		Assert.Equal( "old", await File.ReadAllTextAsync( string.Concat( destination, suffix ) ) );
+		Assert.Equal( "earlier", await File.ReadAllTextAsync( string.Concat( destination, ".~2~" ) ) );
+	}
+
+	/// <summary>Failed backup selection must leave the original link and existing backup intact.</summary>
+	[Theory]
+	[InlineData( "--backup=invalid" )]
+	[InlineData( "--backup=simple" )]
+	[InlineData( "--backup=none" )]
+	public async Task FailedBackupLeavesDestinationIntact( string option ) {
+		using var temporary = new TemporaryDirectory();
+		var source = System.IO.Path.Combine( temporary.Path, "source" );
+		var destination = System.IO.Path.Combine( temporary.Path, "destination" );
+		var backup = string.Concat( destination, "~" );
+		await File.WriteAllTextAsync( source, "new" );
+		await File.WriteAllTextAsync( destination, "old" );
+		await File.WriteAllTextAsync( backup, "earlier" );
+		var error = new StringWriter();
+		var status = await LnCommand.RunAsync(
+			[ option, source, destination ],
+			new CommandContext( "ln", TextReader.Null, TextWriter.Null, error )
+		);
+		Assert.NotEqual( CommandExitCodes.Success, status );
+		Assert.NotEmpty( error.ToString() );
+		Assert.Equal( "old", await File.ReadAllTextAsync( destination ) );
+		Assert.Equal( "earlier", await File.ReadAllTextAsync( backup ) );
+	}
+
 	private static async ValueTask<bool> CanCreateSymbolicLinksAsync( string target, string directory ) {
 		var probe = System.IO.Path.Combine( directory, string.Concat( ".ln-symlink-probe-", Guid.NewGuid().ToString( "N" ) ) );
 		var result = await SystemFileSystemMutationProvider.Instance.CreateSymbolicLinkAsync(

@@ -6,6 +6,7 @@ namespace Icod.CoreUtils.Ln;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.FileSystem.Mutation;
+using Icod.CommandFramework.FileSystem.TransactionalReplacement;
 using Icod.CommandFramework.FileSystem.Traversal;
 
 /// <summary>Implements GNU <c>ln</c> over the shared single-path mutation provider.</summary>
@@ -17,11 +18,8 @@ public static class Command {
 		bool Verbose,
 		bool Relative,
 		bool NoDereference,
-		bool Logical,
 		bool Physical,
-		bool Backup,
-		string BackupControl,
-		string Suffix,
+		TransactionalReplacementBackupPolicy Backup,
 		string? TargetDirectory,
 		bool NoTargetDirectory
 	);
@@ -206,16 +204,25 @@ public static class Command {
 				if ( string.IsNullOrEmpty( answer ) || char.ToLowerInvariant( answer[ 0 ] ) != 'y' ) {
 					return true;
 				}
-			} else if ( !options.Force && !options.Backup ) {
+			} else if ( !options.Force && options.Backup.Mode == TransactionalReplacementBackupMode.None ) {
 				await FailureAsync( context, linkPath, "File exists" ).ConfigureAwait( false );
 				return false;
 			}
 
-			if ( options.Backup ) {
-				var backup = ChooseBackupName( linkPath, options.BackupControl, options.Suffix );
+			if ( options.Backup.Mode != TransactionalReplacementBackupMode.None ) {
 				try {
-					MovePhysical( linkPath, backup );
-				} catch ( Exception ex ) when ( ex is IOException or UnauthorizedAccessException ) {
+					var backup = await new TransactionalBackupNameGenerator().GenerateAsync(
+						linkPath,
+						options.Backup,
+						static ( path, token ) => {
+							token.ThrowIfCancellationRequested();
+							return ValueTask.FromResult( DestinationExists( path ) );
+						},
+						SystemTransactionalReplacementFileSystem.Instance.AnyNumberedBackupExistsAsync,
+						context.CancellationToken
+					).ConfigureAwait( false );
+					MovePhysical( linkPath, backup ?? throw new IOException( "cannot select a backup name" ) );
+				} catch ( Exception ex ) when ( ex is IOException or UnauthorizedAccessException or ArgumentException ) {
 					await FailureAsync( context, linkPath, ex.Message ).ConfigureAwait( false );
 					return false;
 				}
@@ -286,148 +293,87 @@ public static class Command {
 		return true;
 	}
 
-	private static (Options Options, List<string> Operands, string? Error, bool Help, bool Version) Parse(
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "symbolic", 's', [ "symbolic" ] ),
+			new OptionDefinition( "force", 'f', [ "force" ] ),
+			new OptionDefinition( "interactive", 'i', [ "interactive" ] ),
+			new OptionDefinition( "verbose", 'v', [ "verbose" ] ),
+			new OptionDefinition( "relative", 'r', [ "relative" ] ),
+			new OptionDefinition( "no-dereference", 'n', [ "no-dereference" ] ),
+			new OptionDefinition( "logical", 'L', [ "logical" ] ),
+			new OptionDefinition( "physical", 'P', [ "physical" ] ),
+			new OptionDefinition( "backup-short", 'b' ),
+			new OptionDefinition( "backup", null, [ "backup" ], OptionValueArity.Optional ),
+			new OptionDefinition( "suffix", 'S', [ "suffix" ], OptionValueArity.Required ),
+			new OptionDefinition( "target-directory", 't', [ "target-directory" ], OptionValueArity.Required ),
+			new OptionDefinition( "no-target-directory", 'T', [ "no-target-directory" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
+
+	private static (Options Options, IReadOnlyList<string> Operands, string? Error, bool Help, bool Version) Parse(
 		string[] args
 	) {
-		var symbolic = false;
-		var force = false;
-		var interactive = false;
-		var verbose = false;
-		var relative = false;
-		var noDereference = false;
-		var logical = true;
-		var physical = false;
-		var backup = false;
-		var control = "existing";
-		var suffix = "~";
-		string? targetDirectory = null;
-		var noTargetDirectory = false;
-		var operands = new List<string>();
-		var optionsDone = false;
-
-		for ( var i = 0; i < args.Length; i++ ) {
-			var arg = args[ i ];
-			if (
-				optionsDone
-				|| ( arg == "-" )
-				|| !arg.StartsWith( '-' )
-			) {
-				operands.Add( arg );
-				continue;
-			}
-			if ( arg == "--" ) {
-				optionsDone = true;
-				continue;
-			}
-			if ( arg == "--help" ) {
-				return ( default!, operands, null, true, false );
-			}
-			if ( arg == "--version" ) {
-				return ( default!, operands, null, false, true );
-			}
-			if ( arg is "-s" or "--symbolic" ) {
-				symbolic = true;
-			} else if ( arg is "-f" or "--force" ) {
-				force = true;
-				interactive = false;
-			} else if ( arg is "-i" or "--interactive" ) {
-				interactive = true;
-				force = false;
-			} else if ( arg is "-v" or "--verbose" ) {
-				verbose = true;
-			} else if ( arg is "-r" or "--relative" ) {
-				relative = true;
-			} else if ( arg is "-n" or "--no-dereference" ) {
-				noDereference = true;
-			} else if ( arg is "-L" or "--logical" ) {
-				logical = true;
-				physical = false;
-			} else if ( arg is "-P" or "--physical" ) {
-				physical = true;
-				logical = false;
-			} else if ( arg is "-b" or "--backup" ) {
-				backup = true;
-			} else if ( arg.StartsWith( "--backup=", StringComparison.Ordinal ) ) {
-				backup = true;
-				control = arg[ 9.. ];
-			} else if ( arg is "-T" or "--no-target-directory" ) {
-				noTargetDirectory = true;
-			} else if ( arg is "-t" or "--target-directory" ) {
-				if ( ++i >= args.Length ) {
-					return (
-						default!,
-						operands,
-						"option requires an argument -- 't'",
-						false,
-						false
-					);
-				}
-				targetDirectory = args[ i ];
-			} else if ( arg.StartsWith( "--target-directory=", StringComparison.Ordinal ) ) {
-				targetDirectory = arg[ 19.. ];
-			} else if ( arg is "-S" or "--suffix" ) {
-				if ( ++i >= args.Length ) {
-					return (
-						default!,
-						operands,
-						"option requires an argument -- 'S'",
-						false,
-						false
-					);
-				}
-				suffix = args[ i ];
-			} else if ( arg.StartsWith( "--suffix=", StringComparison.Ordinal ) ) {
-				suffix = arg[ 9.. ];
-			} else {
-				return (
-					default!,
-					operands,
-					string.Concat( "unrecognized option ", Quote( arg ) ),
-					false,
-					false
-				);
-			}
+		var parsed = Parser.Parse( args );
+		var operands = parsed.Operands;
+		if ( !parsed.IsSuccess ) {
+			var message = OptionDiagnosticFormatter.Format( "ln", parsed.Errors[ 0 ] );
+			return ( default!, operands, message[ "ln: ".Length.. ], false, false );
 		}
-
+		if ( parsed.HasOption( "help" ) || parsed.HasOption( "version" ) ) {
+			return ( default!, operands, null, parsed.HasOption( "help" ), parsed.HasOption( "version" ) );
+		}
+		var symbolic = parsed.HasOption( "symbolic" );
+		var relative = parsed.HasOption( "relative" );
 		if ( relative && !symbolic ) {
-			return (
-				default!,
-				operands,
-				"--relative can only be used with --symbolic",
-				false,
-				false
-			);
+			return ( default!, operands, "--relative can only be used with --symbolic", false, false );
 		}
+		var targetDirectory = parsed.GetLastValue( "target-directory" );
+		var noTargetDirectory = parsed.HasOption( "no-target-directory" );
 		if ( targetDirectory is not null && noTargetDirectory ) {
-			return (
-				default!,
-				operands,
-				"cannot combine --target-directory and --no-target-directory",
-				false,
-				false
-			);
+			return ( default!, operands, "cannot combine --target-directory and --no-target-directory", false, false );
 		}
-		return (
-			new Options(
-				symbolic,
-				force,
-				interactive,
-				verbose,
-				relative,
-				noDereference,
-				logical,
-				physical,
-				backup,
-				control,
-				suffix,
-				targetDirectory,
-				noTargetDirectory
-			),
-			operands,
-			null,
-			false,
-			false
+
+		var backup = TransactionalReplacementBackupPolicy.None;
+		if ( parsed.HasOption( "backup" ) || parsed.HasOption( "backup-short" ) ) {
+			var control = parsed.GetLastValue( "backup" );
+			var mode = control switch {
+				"none" or "off" => TransactionalReplacementBackupMode.None,
+				"simple" or "never" => TransactionalReplacementBackupMode.Simple,
+				"numbered" or "t" => TransactionalReplacementBackupMode.Numbered,
+				null or "" or "existing" or "nil" => TransactionalReplacementBackupMode.Existing,
+				_ => (TransactionalReplacementBackupMode?)null
+			};
+			if ( mode is null ) {
+				return ( default!, operands, $"invalid argument '{control}' for '--backup'", false, false );
+			}
+			if ( mode != TransactionalReplacementBackupMode.None ) {
+				backup = new TransactionalReplacementBackupPolicy {
+					Mode = mode.Value,
+					SimpleSuffix = parsed.GetLastValue( "suffix" ) ?? "~",
+					Retention = TransactionalReplacementBackupRetention.RetainAfterSuccess
+				};
+			}
+		}
+
+		var overwrite = parsed.Options.LastOrDefault( static option => option.Definition.Key is "force" or "interactive" );
+		var dereference = parsed.Options.LastOrDefault( static option => option.Definition.Key is "physical" or "logical" );
+		var options = new Options(
+			symbolic,
+			overwrite?.Definition.Key == "force",
+			overwrite?.Definition.Key == "interactive",
+			parsed.HasOption( "verbose" ),
+			relative,
+			parsed.HasOption( "no-dereference" ),
+			dereference?.Definition.Key == "physical",
+			backup,
+			targetDirectory,
+			noTargetDirectory
 		);
+		return ( options, operands, null, false, false );
 	}
 
 	/// <summary>Writes command usage.</summary>
@@ -503,29 +449,6 @@ public static class Command {
 			System.IO.Path.GetFullPath( linkPath )
 		) ?? Directory.GetCurrentDirectory();
 		return System.IO.Path.GetRelativePath( parent, sourceFull );
-	}
-
-	private static string ChooseBackupName( string path, string control, string suffix ) {
-		if (
-			control is "numbered" or "t"
-			|| (
-				control is "existing" or "nil"
-				&& File.Exists( string.Concat( path, ".~1~" ) )
-			)
-		) {
-			for ( var n = 1; ; n++ ) {
-				var candidate = string.Concat(
-					path,
-					".~",
-					n.ToString( System.Globalization.CultureInfo.InvariantCulture ),
-					"~"
-				);
-				if ( !DestinationExists( candidate ) ) {
-					return candidate;
-				}
-			}
-		}
-		return string.Concat( path, suffix );
 	}
 
 	private static void MovePhysical( string source, string destination ) {

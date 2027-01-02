@@ -30,6 +30,9 @@ Existing destinations are left alone unless force, interactive replacement, or b
 ```text
 -b, --backup[=CONTROL]
     Back up each existing destination before replacement.
+    existing or nil uses numbered backups when any numbered backup exists.
+    numbered or t chooses the first free numbered name.
+    simple or never uses the configured suffix. none or off disables backups.
 
 -f, --force
     Remove existing destination files.

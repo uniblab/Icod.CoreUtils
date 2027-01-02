@@ -288,8 +288,7 @@ public sealed class CopyMoveEngine {
 			SparseFilePolicy = options.SparseFilePolicy,
 			Selector = PhysicalReparsePointTraversalSelector.Instance
 		};
-		var createdDirectories = new List<string>();
-		var completed = false;
+		var cleanup = new RecursiveCleanupJournal();
 		try {
 			await foreach ( var item in traversal.TraverseAsync( new[] { root }, traversalOptions, cancellationToken ).ConfigureAwait( false ) ) {
 				cancellationToken.ThrowIfCancellationRequested();
@@ -318,7 +317,11 @@ public sealed class CopyMoveEngine {
 							if ( !Directory.Exists( target ) ) return (false, string.Concat( "The destination is not a directory: ", target ));
 						} else {
 							Directory.CreateDirectory( target );
-							createdDirectories.Add( target );
+							cleanup.Register( target, _ => {
+								// Only remove directories we created that are still empty.
+								Directory.Delete( target, recursive: false );
+								return ValueTask.CompletedTask;
+							} );
 						}
 						break;
 					}
@@ -360,19 +363,12 @@ public sealed class CopyMoveEngine {
 						throw new InvalidOperationException( "Unsupported E5 traversal event." );
 				}
 			}
-			completed = true;
+			cleanup.Commit();
 			return (true, null);
 		} finally {
-			if ( !completed ) {
-				for ( var index = createdDirectories.Count - 1; index >= 0; index-- ) {
-					try {
-						if ( Directory.Exists( createdDirectories[index] ) && !Directory.EnumerateFileSystemEntries( createdDirectories[index] ).Any() ) {
-							Directory.Delete( createdDirectories[index] );
-						}
-					} catch ( IOException ) {
-					} catch ( UnauthorizedAccessException ) {
-					}
-				}
+			if ( 0 < cleanup.Count ) {
+				// Leave the original failure intact and finish cleanup even on cancellation.
+				await cleanup.RollbackAsync( CancellationToken.None ).ConfigureAwait( false );
 			}
 		}
 	}
