@@ -3,6 +3,8 @@
 namespace Icod.CoreUtils.Nice;
 
 using System.Globalization;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.CommandFramework.Diagnostics;
 using Icod.Processes;
 
@@ -10,11 +12,22 @@ using Icod.Processes;
 public static class Command {
 	private const int InternalFailure = 125;
 	private const string ProgramName = "nice";
-	private static readonly string[] LongOptionNames = [
-		"--adjustment",
-		"--help",
-		"--version"
-	];
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "adjustment", 'n', [ "adjustment" ], OptionValueArity.Required ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings {
+			Ordering = OptionOrdering.RequireOrder,
+			AllowLongOptionAbbreviations = true,
+			TokenRewriteRules = {
+				new OptionTokenRewriteRule( static token => IsHistoricalAdjustment( token )
+					? [ string.Concat( "--adjustment=", token[ 1.. ] ) ]
+					: null )
+			}
+		}
+	);
 
 	/// <summary>Runs <c>nice</c> synchronously for compatibility with historical callers.</summary>
 	public static int Run(
@@ -239,73 +252,15 @@ public static class Command {
 	}
 
 	private static NiceArguments ParseArguments( string[] args ) {
-		var index = 0;
-		string? adjustmentText = null;
-		while ( index < args.Length ) {
-			var token = args[ index ];
-			if ( IsHistoricalAdjustment( token ) ) {
-				adjustmentText = token[ 1.. ];
-				index++;
-				continue;
-			}
-			if ( "--" != token && token.StartsWith( "--", StringComparison.Ordinal ) ) {
-				var equals = token.IndexOf( '=' );
-				var prefix = 0 <= equals
-					? token[ ..equals ]
-					: token
-				;
-				var resolved = ResolveLongOption( prefix );
-				if ( null == resolved ) {
-					return NiceArguments.Failure(
-						$"unrecognized option '{token}'"
-					);
-				}
-				if ( 0 <= equals && ( "--help" == resolved || "--version" == resolved ) ) {
-					return NiceArguments.Failure(
-						$"option '{resolved}' doesn't allow an argument"
-					);
-				}
-				token = 0 <= equals
-					? string.Concat( resolved, token[ equals.. ] )
-					: resolved
-				;
-			}
-			if ( "--help" == token ) {
-				return NiceArguments.Help;
-			}
-			if ( "--version" == token ) {
-				return NiceArguments.Version;
-			}
-			if ( "--" == token ) {
-				index++;
-				break;
-			}
-			if ( "-n" == token || "--adjustment" == token ) {
-				if ( index + 1 >= args.Length ) {
-					return NiceArguments.Failure(
-						$"option '{token}' requires an argument"
-					);
-				}
-				adjustmentText = args[ index + 1 ];
-				index += 2;
-				continue;
-			}
-			if ( token.StartsWith( "--adjustment=", StringComparison.Ordinal ) ) {
-				adjustmentText = token[ "--adjustment=".Length.. ];
-				index++;
-				continue;
-			}
-			if ( token.StartsWith( "-n", StringComparison.Ordinal ) && 2 < token.Length ) {
-				adjustmentText = token[ 2.. ];
-				index++;
-				continue;
-			}
-			if ( token.StartsWith( '-' ) && "-" != token ) {
-				return NiceArguments.Failure( $"invalid option -- '{token}'" );
-			}
-			break;
+		var result = Parser.Parse( args );
+		switch ( SharedUtils.GetInformationalOption( result ) ) {
+			case "help": return NiceArguments.Help;
+			case "version": return NiceArguments.Version;
 		}
-
+		if ( !result.IsSuccess ) {
+			return NiceArguments.Failure( SharedUtils.FormatOptionErrorDetail( ProgramName, result.Errors[ 0 ] ) );
+		}
+		var adjustmentText = result.GetLastValue( "adjustment" );
 		var adjustment = 10;
 		if ( null != adjustmentText ) {
 			if ( !long.TryParse( adjustmentText, NumberStyles.AllowLeadingWhite | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed ) ) {
@@ -313,37 +268,10 @@ public static class Command {
 			}
 			adjustment = checked( ( int )Math.Clamp( parsed, -39L, 39L ) );
 		}
-		var command = ( index < args.Length )
-			? args[ index ]
-			: null
-		;
-		var commandArguments = ( null == command )
-			? Array.Empty<string>()
-			: args.Skip( index + 1 ).ToArray()
-		;
-		return new NiceArguments( adjustment, null != adjustmentText, command, commandArguments, false, false, null );
-	}
-
-	private static string? ResolveLongOption(
-		string prefix
-	) {
-		string? match = null;
-		foreach ( var candidate in LongOptionNames ) {
-			if ( !candidate.StartsWith(
-				prefix,
-				StringComparison.Ordinal
-			) ) {
-				continue;
-			}
-			if ( candidate == prefix ) {
-				return candidate;
-			}
-			if ( null != match ) {
-				return null;
-			}
-			match = candidate;
-		}
-		return match;
+		return new NiceArguments(
+			adjustment, adjustmentText is not null, result.Operands.FirstOrDefault(),
+			result.Operands.Skip( 1 ).ToArray(), false, false, null
+		);
 	}
 
 	private static bool IsHistoricalAdjustment( string token ) {

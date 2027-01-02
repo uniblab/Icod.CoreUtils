@@ -3,11 +3,22 @@ namespace Icod.CoreUtils.Factor;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 
 /// <summary>
 /// Implements the factor utility.
 /// </summary>
 public static class Command {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "exponents", 'h', [ "exponents" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
+
 	private static readonly int[] SmallPrimes = new int[] {
 		2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47,
 		53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107,
@@ -79,57 +90,15 @@ public static class Command {
 		stderr ??= Console.Error;
 		try {
 			cancellationToken.ThrowIfCancellationRequested();
-			var operands = new List<string>();
-			var useExponents = false;
-			var optionsEnded = false;
-			for ( var index = 0; index < args.Length; index++ ) {
-				var argument = args[ index ];
-				if ( !optionsEnded ) {
-					if ( "--" == argument ) {
-						optionsEnded = true;
-						continue;
-					}
-					if (
-						"-h" == argument
-						|| "--exponents" == argument
-					) {
-						useExponents = true;
-						continue;
-					}
-					if ( "--help" == argument ) {
-						await PrintUsageAsync(
-							stdout,
-							cancellationToken
-						).ConfigureAwait( false );
-						return 0;
-					}
-					if ( "--version" == argument ) {
-						await stdout.WriteLineAsync(
-							VersionText.AsMemory(),
-							cancellationToken
-						).ConfigureAwait( false );
-						return 0;
-					}
-					if (
-						argument.Length > 1
-						&& '-' == argument[ 0 ]
-					) {
-						await stderr.WriteAsync(
-							System.String.Concat(
-								"factor: invalid option -- '",
-								argument[ 1 ],
-								"'",
-								Environment.NewLine,
-								"Try 'factor --help' for more information.",
-								Environment.NewLine
-							).AsMemory(),
-							cancellationToken
-						).ConfigureAwait( false );
-						return 1;
-					}
-				}
-				operands.Add( argument );
+			var arguments = Parser.Parse( args );
+			var status = await SharedUtils.HandleStandardOptionsAsync(
+				arguments, "factor", VersionText, PrintUsageAsync, stdout, stderr, cancellationToken
+			).ConfigureAwait( false );
+			if ( status.HasValue ) {
+				return status.Value;
 			}
+			var operands = arguments.Operands;
+			var useExponents = arguments.HasOption( "exponents" );
 
 			var exitCode = 0;
 			if ( 0 < operands.Count ) {

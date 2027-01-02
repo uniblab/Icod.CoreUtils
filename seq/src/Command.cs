@@ -2,6 +2,8 @@ namespace Icod.CoreUtils.Seq;
 
 using System.Globalization;
 using System.Text;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 
 /// <summary>
 /// Implements the seq utility.
@@ -9,6 +11,26 @@ using System.Text;
 public static class Command {
 	private const int OutputBufferSize = 32 * 1024;
 	private const string VersionText = "seq (Icod.CoreUtils) 1.0";
+
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "separator", 's', [ "separator" ], OptionValueArity.Required ),
+			new OptionDefinition( "format", 'f', [ "format" ], OptionValueArity.Required ),
+			new OptionDefinition( "equal-width", 'w', [ "equal-width" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings {
+			Ordering = OptionOrdering.Permute,
+			TokenRewriteRules = {
+				// Mark this argument as an operand. Its original spelling is recovered by index.
+				new OptionTokenRewriteRule( static token =>
+					token.StartsWith( '-' ) && LooksLikeNumber( token )
+						? [ string.Empty ]
+						: null )
+			}
+		}
+	);
 
 	private sealed record NumberOperand(
 		string Text,
@@ -74,110 +96,20 @@ public static class Command {
 		stderr ??= Console.Error;
 		try {
 			cancellationToken.ThrowIfCancellationRequested();
-			var operands = new List<string>();
-			var separator = Environment.NewLine;
-			string? formatText = null;
-			var equalWidth = false;
-			var optionsEnded = false;
-
-			for ( var index = 0; index < args.Length; index++ ) {
-				var argument = args[ index ];
-				if ( !optionsEnded ) {
-					if ( "--" == argument ) {
-						optionsEnded = true;
-						continue;
-					}
-					if ( "--help" == argument ) {
-						await PrintUsageAsync(
-							stdout,
-							cancellationToken
-						).ConfigureAwait( false );
-						return 0;
-					}
-					if ( "--version" == argument ) {
-						await stdout.WriteLineAsync(
-							VersionText.AsMemory(),
-							cancellationToken
-						).ConfigureAwait( false );
-						return 0;
-					}
-					if (
-						"-w" == argument
-						|| "--equal-width" == argument
-					) {
-						equalWidth = true;
-						continue;
-					}
-					if (
-						"-s" == argument
-						|| "--separator" == argument
-					) {
-						if ( ++index >= args.Length ) {
-							return await WriteMissingOptionArgumentAsync(
-								argument,
-								stderr,
-								cancellationToken
-							).ConfigureAwait( false );
-						}
-						separator = args[ index ];
-						continue;
-					}
-					if ( argument.StartsWith( "--separator=", StringComparison.Ordinal ) ) {
-						separator = argument[ "--separator=".Length.. ];
-						continue;
-					}
-					if (
-						argument.StartsWith( "-s", StringComparison.Ordinal )
-						&& 2 < argument.Length
-					) {
-						separator = argument[ 2.. ];
-						continue;
-					}
-					if (
-						"-f" == argument
-						|| "--format" == argument
-					) {
-						if ( ++index >= args.Length ) {
-							return await WriteMissingOptionArgumentAsync(
-								argument,
-								stderr,
-								cancellationToken
-							).ConfigureAwait( false );
-						}
-						formatText = args[ index ];
-						continue;
-					}
-					if ( argument.StartsWith( "--format=", StringComparison.Ordinal ) ) {
-						formatText = argument[ "--format=".Length.. ];
-						continue;
-					}
-					if (
-						argument.StartsWith( "-f", StringComparison.Ordinal )
-						&& 2 < argument.Length
-					) {
-						formatText = argument[ 2.. ];
-						continue;
-					}
-					if (
-						argument.StartsWith( '-' )
-						&& !LooksLikeNumber( argument )
-					) {
-						await stderr.WriteAsync(
-							System.String.Concat(
-								"seq: unrecognized option '",
-								argument,
-								"'",
-								Environment.NewLine,
-								"Try 'seq --help' for more information.",
-								Environment.NewLine
-							).AsMemory(),
-							cancellationToken
-						).ConfigureAwait( false );
-						return 1;
-					}
-				}
-				operands.Add( argument );
+			var arguments = Parser.Parse( args );
+			var status = await SharedUtils.HandleStandardOptionsAsync(
+				arguments, "seq", VersionText, PrintUsageAsync, stdout, stderr, cancellationToken
+			).ConfigureAwait( false );
+			if ( status.HasValue ) {
+				return status.Value;
 			}
+			var separator = arguments.GetLastValue( "separator" ) ?? Environment.NewLine;
+			var formatText = arguments.GetLastValue( "format" );
+			var equalWidth = arguments.HasOption( "equal-width" );
+			var operands = arguments.Items
+				.Where( static item => item.Kind == OptionParseItemKind.Operand )
+				.Select( item => args[ item.ArgumentIndex ] )
+				.ToList();
 
 			if ( 0 == operands.Count ) {
 				await stderr.WriteAsync(
@@ -962,21 +894,6 @@ public static class Command {
 			? value.ToUpperInvariant()
 			: value
 		;
-	}
-
-	private static async Task<int> WriteMissingOptionArgumentAsync(
-		string option,
-		TextWriter error,
-		CancellationToken cancellationToken
-	) {
-		await error.WriteAsync(
-			System.String.Concat(
-				"seq: option '", option, "' requires an argument", Environment.NewLine,
-				"Try 'seq --help' for more information.", Environment.NewLine
-			).AsMemory(),
-			cancellationToken
-		).ConfigureAwait( false );
-		return 1;
 	}
 
 	private static async Task TryWriteErrorAsync(

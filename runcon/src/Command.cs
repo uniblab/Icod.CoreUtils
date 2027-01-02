@@ -8,6 +8,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.CommandFramework.Platform;
 
 /// <summary>Runs a command under a selected or computed SELinux process context.</summary>
@@ -20,10 +22,10 @@ public static class Command {
 		public string? Role { get; set; }
 		public string? Type { get; set; }
 		public string? Range { get; set; }
-		public bool UserSpecified { get; set; }
-		public bool RoleSpecified { get; set; }
-		public bool TypeSpecified { get; set; }
-		public bool RangeSpecified { get; set; }
+		public bool UserSpecified => User is not null;
+		public bool RoleSpecified => Role is not null;
+		public bool TypeSpecified => Type is not null;
+		public bool RangeSpecified => Range is not null;
 		public bool ShowHelp { get; set; }
 		public bool ShowVersion { get; set; }
 		public List<string> Operands { get; } = new();
@@ -185,257 +187,50 @@ public static class Command {
 		return execution.ExitCode;
 	}
 
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "compute", 'c', [ "compute" ] ),
+			new OptionDefinition( "user", 'u', [ "user" ], OptionValueArity.Required, allowMultiple: false ),
+			new OptionDefinition( "role", 'r', [ "role" ], OptionValueArity.Required, allowMultiple: false ),
+			new OptionDefinition( "type", 't', [ "type" ], OptionValueArity.Required, allowMultiple: false ),
+			new OptionDefinition( "range", 'l', [ "range" ], OptionValueArity.Required, allowMultiple: false ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder, AllowLongOptionAbbreviations = true }
+	);
+
 	private static bool TryParse(
 		string[] args,
 		TextWriter stderr,
 		out Options options
 	) {
-		options = new Options();
-		var endOptions = false;
-		for ( var i = 0; i < args.Length; i++ ) {
-			var arg = args[ i ];
-			if ( endOptions || arg.Length == 0 || arg[ 0 ] != '-' || arg == "-" ) {
-				options.Operands.Add( arg );
-				endOptions = true;
-				continue;
-			}
-			if ( arg == "--" ) {
-				endOptions = true;
-				continue;
-			}
-
-			if ( arg.StartsWith( "--", StringComparison.Ordinal ) ) {
-				if ( !ParseLongOption( args, ref i, arg, options, stderr ) ) {
-					return false;
-				}
-				if ( options.ShowHelp || options.ShowVersion ) {
-					return true;
-				}
-				continue;
-			}
-			if ( !ParseShortOptions( args, ref i, arg, options, stderr ) ) {
-				return false;
-			}
+		var parsed = Parser.Parse( args );
+		var info = SharedUtils.GetInformationalOption( parsed );
+		options = new Options {
+			ShowHelp = info == "help",
+			ShowVersion = info == "version",
+			Compute = parsed.HasOption( "compute" ),
+			User = parsed.GetLastValue( "user" ),
+			Role = parsed.GetLastValue( "role" ),
+			Type = parsed.GetLastValue( "type" ),
+			Range = parsed.GetLastValue( "range" )
+		};
+		if ( info is not null ) {
+			return true;
 		}
-
-		return true;
-	}
-
-	private static bool ParseLongOption(
-		string[] args,
-		ref int index,
-		string arg,
-		Options options,
-		TextWriter stderr
-	) {
-		var equals = arg.IndexOf( '=' );
-		var optionText = ( equals < 0 )
-			? arg[ 2.. ]
-			: arg[ 2..equals ]
-		;
-		var option = ResolveLongOption(
-			optionText
-		);
-		if ( null == option ) {
-			return Error( stderr, $"unrecognized option '{arg}'" );
+		if ( !parsed.IsSuccess ) {
+			var error = parsed.Errors[ 0 ];
+			if ( error.Kind == OptionParseErrorKind.DuplicateOption ) {
+				var duplicate = parsed.Options.First( item => item.ArgumentIndex == error.ArgumentIndex && item.Spelling == error.OptionName );
+				var component = duplicate.Definition.Key;
+				return Error( stderr, duplicate.Spelling.StartsWith( "--", StringComparison.Ordinal )
+					? $"option '--{component}' specified more than once"
+					: $"multiple {component}s specified" );
+			}
+			return Error( stderr, SharedUtils.FormatOptionErrorDetail( "runcon", error ) );
 		}
-		var name = string.Concat(
-			"--",
-			option
-		);
-		var inlineValue = ( equals < 0 )
-			? null
-			: arg[ ( equals + 1 ).. ]
-		;
-		switch ( option ) {
-			case "compute":
-				if ( inlineValue is not null ) {
-					return Error(
-						stderr,
-						"option '--compute' doesn't allow an argument"
-					);
-				}
-				options.Compute = true;
-				return true;
-			case "user":
-				return TakeComponent(
-					args,
-					ref index,
-					inlineValue,
-					name,
-					options.UserSpecified,
-					stderr,
-					value => {
-						options.User = value;
-						options.UserSpecified = true;
-					}
-				);
-			case "role":
-				return TakeComponent(
-					args,
-					ref index,
-					inlineValue,
-					name,
-					options.RoleSpecified,
-					stderr,
-					value => {
-						options.Role = value;
-						options.RoleSpecified = true;
-					}
-				);
-			case "type":
-				return TakeComponent(
-					args,
-					ref index,
-					inlineValue,
-					name,
-					options.TypeSpecified,
-					stderr,
-					value => {
-						options.Type = value;
-						options.TypeSpecified = true;
-					}
-				);
-			case "range":
-				return TakeComponent(
-					args,
-					ref index,
-					inlineValue,
-					name,
-					options.RangeSpecified,
-					stderr,
-					value => {
-						options.Range = value;
-						options.RangeSpecified = true;
-					}
-				);
-			case "help":
-				if ( inlineValue is not null ) {
-					return Error(
-						stderr,
-						"option '--help' doesn't allow an argument"
-					);
-				}
-				options.ShowHelp = true;
-				return true;
-			case "version":
-				if ( inlineValue is not null ) {
-					return Error(
-						stderr,
-						"option '--version' doesn't allow an argument"
-					);
-				}
-				options.ShowVersion = true;
-				return true;
-			default:
-				return Error( stderr, $"unrecognized option '{arg}'" );
-		}
-	}
-
-	private static string? ResolveLongOption(
-		string name
-	) {
-		string[] options = [
-			"role",
-			"type",
-			"user",
-			"range",
-			"compute",
-			"help",
-			"version"
-		];
-		string? match = null;
-		foreach ( var option in options ) {
-			if ( !option.StartsWith(
-				name,
-				StringComparison.Ordinal
-			) ) {
-				continue;
-			}
-			if ( null != match ) {
-				return null;
-			}
-			match = option;
-		}
-		return match;
-	}
-
-	private static bool ParseShortOptions(
-		string[] args,
-		ref int index,
-		string arg,
-		Options options,
-		TextWriter stderr
-	) {
-		for ( var p = 1; p < arg.Length; p++ ) {
-			var option = arg[ p ];
-			if ( option == 'c' ) {
-				options.Compute = true;
-				continue;
-			}
-			if ( option is not ( 'u' or 'r' or 't' or 'l' ) ) {
-				return Error( stderr, $"invalid option -- '{option}'" );
-			}
-
-			string value;
-			if ( p + 1 < arg.Length ) {
-				value = arg[ ( p + 1 ).. ];
-				p = arg.Length;
-			} else if ( index + 1 < args.Length ) {
-				value = args[ ++index ];
-			} else {
-				return Error( stderr, $"option requires an argument -- '{option}'" );
-			}
-
-			if ( option == 'u' ) {
-				if ( options.UserSpecified ) {
-					return Error( stderr, "multiple users specified" );
-				}
-				options.User = value;
-				options.UserSpecified = true;
-			} else if ( option == 'r' ) {
-				if ( options.RoleSpecified ) {
-					return Error( stderr, "multiple roles specified" );
-				}
-				options.Role = value;
-				options.RoleSpecified = true;
-			} else if ( option == 't' ) {
-				if ( options.TypeSpecified ) {
-					return Error( stderr, "multiple types specified" );
-				}
-				options.Type = value;
-				options.TypeSpecified = true;
-			} else {
-				if ( options.RangeSpecified ) {
-					return Error( stderr, "multiple ranges specified" );
-				}
-				options.Range = value;
-				options.RangeSpecified = true;
-			}
-		}
-		return true;
-	}
-
-	private static bool TakeComponent(
-		string[] args,
-		ref int index,
-		string? inlineValue,
-		string name,
-		bool alreadySpecified,
-		TextWriter stderr,
-		Action<string> setter
-	) {
-		if ( alreadySpecified ) {
-			return Error( stderr, $"option '{name}' specified more than once" );
-		}
-		var value = inlineValue;
-		if ( value is null ) {
-			if ( index + 1 >= args.Length ) {
-				return Error( stderr, $"option '{name}' requires an argument" );
-			}
-			value = args[ ++index ];
-		}
-		setter( value );
+		options.Operands.AddRange( parsed.Operands );
 		return true;
 	}
 

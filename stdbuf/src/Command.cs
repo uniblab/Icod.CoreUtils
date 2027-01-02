@@ -5,6 +5,8 @@ namespace Icod.CoreUtils.StdBuf;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.Processes;
 
 /// <summary>
@@ -62,41 +64,25 @@ public static class Command {
 		platform ??= SystemStdBufPlatform.Instance;
 		environmentVariableProvider ??= Environment.GetEnvironmentVariable;
 
+		var parsed = Parser.Parse( args );
 		var modes = new Dictionary<char, string>();
-		var index = 0;
-		while ( index < args.Length ) {
-			var token = args[ index ];
-			if ( "--" == token ) {
-				index++;
+		foreach ( var option in parsed.Options ) {
+			if ( !parsed.IsSuccess && option.ArgumentIndex >= parsed.Errors[ 0 ].ArgumentIndex ) {
 				break;
 			}
-			if ( "-" == token || !token.StartsWith( '-' ) ) {
-				break;
+			switch ( option.Definition.Key ) {
+				case "help": PrintUsage( stdout ); return 0;
+				case "version": PrintVersion( stdout ); return 0;
 			}
-
-			int? terminalStatus;
-			if ( token.StartsWith( "--", StringComparison.Ordinal ) ) {
-				terminalStatus = ParseLongOption(
-					args,
-					ref index,
-					modes,
-					stdout,
-					stderr
-				);
-			} else {
-				terminalStatus = ParseShortOption(
-					args,
-					ref index,
-					modes,
-					stderr
-				);
-			}
-			if ( terminalStatus.HasValue ) {
-				return terminalStatus.Value;
+			var failure = SetMode( option.Definition.ShortName!.Value, option.Value!, modes, stderr );
+			if ( failure.HasValue ) {
+				return failure.Value;
 			}
 		}
-
-		if ( index >= args.Length ) {
+		if ( !parsed.IsSuccess ) {
+			return FailWithHelp( stderr, SharedUtils.FormatOptionErrorDetail( ProgramName, parsed.Errors[ 0 ] ) );
+		}
+		if ( parsed.Operands.Count == 0 ) {
 			return FailWithHelp(
 				stderr,
 				"missing operand"
@@ -119,7 +105,7 @@ public static class Command {
 			return InternalFailureExitCode;
 		}
 
-		var command = args[ index ];
+		var command = parsed.Operands[ 0 ];
 		var argumentZero = ( replaceCurrentProcess && !OperatingSystem.IsWindows() )
 			? command
 			: null
@@ -130,8 +116,8 @@ public static class Command {
 			ResolveExecutable = true,
 			ReturnLaunchFailureResult = true
 		};
-		for ( var argumentIndex = index + 1; argumentIndex < args.Length; argumentIndex++ ) {
-			options.Arguments.Add( args[ argumentIndex ] );
+		foreach ( var argument in parsed.Operands.Skip( 1 ) ) {
+			options.Arguments.Add( argument );
 		}
 
 		foreach ( var mode in modes ) {
@@ -165,117 +151,16 @@ public static class Command {
 		return result.Termination.ToPortableExitCode();
 	}
 
-	private static int? ParseLongOption(
-		string[] args,
-		ref int index,
-		IDictionary<char, string> modes,
-		TextWriter stdout,
-		TextWriter stderr
-	) {
-		var token = args[ index ];
-		var body = token[ 2.. ];
-		var equalsIndex = body.IndexOf( '=' );
-		var hasInlineValue = 0 <= equalsIndex;
-		var optionName = hasInlineValue
-			? body[ ..equalsIndex ]
-			: body;
-		var inlineValue = hasInlineValue
-			? body[ ( equalsIndex + 1 ).. ]
-			: null;
-
-		var resolved = ResolveLongOption( optionName );
-		if ( null == resolved ) {
-			return FailWithHelp(
-				stderr,
-				$"unrecognized option '{token}'"
-			);
-		}
-		if ( "help" == resolved || "version" == resolved ) {
-			if ( hasInlineValue ) {
-				return FailWithHelp(
-					stderr,
-					$"option '--{resolved}' doesn't allow an argument"
-				);
-			}
-			if ( "help" == resolved ) {
-				PrintUsage( stdout );
-			} else {
-				PrintVersion( stdout );
-			}
-			return 0;
-		}
-
-		string value;
-		if ( hasInlineValue ) {
-			value = inlineValue!;
-		} else {
-			if ( index + 1 >= args.Length ) {
-				return FailWithHelp(
-					stderr,
-					$"option '--{resolved}' requires an argument"
-				);
-			}
-			index++;
-			value = args[ index ];
-		}
-
-		var option = resolved switch {
-			"input" => 'i',
-			"output" => 'o',
-			"error" => 'e',
-			_ => throw new InvalidOperationException( "Resolved an unknown stdbuf option." )
-		};
-		var failure = SetMode(
-			option,
-			value,
-			modes,
-			stderr
-		);
-		index++;
-		return failure;
-	}
-
-	private static int? ParseShortOption(
-		string[] args,
-		ref int index,
-		IDictionary<char, string> modes,
-		TextWriter stderr
-	) {
-		var token = args[ index ];
-		if ( 2 > token.Length ) {
-			return null;
-		}
-		var option = token[ 1 ];
-		if ( 'i' != option && 'o' != option && 'e' != option ) {
-			return FailWithHelp(
-				stderr,
-				$"invalid option -- '{option}'"
-			);
-		}
-
-		string value;
-		if ( 2 < token.Length ) {
-			value = token[ 2.. ];
-		} else {
-			if ( index + 1 >= args.Length ) {
-				return FailWithHelp(
-					stderr,
-					$"option requires an argument -- '{option}'"
-				);
-			}
-			index++;
-			value = args[ index ];
-		}
-
-		var failure = SetMode(
-			option,
-			value,
-			modes,
-			stderr
-		);
-		index++;
-		return failure;
-	}
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "input", 'i', [ "input" ], OptionValueArity.Required ),
+			new OptionDefinition( "output", 'o', [ "output" ], OptionValueArity.Required ),
+			new OptionDefinition( "error", 'e', [ "error" ], OptionValueArity.Required ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder, AllowLongOptionAbbreviations = true }
+	);
 
 	private static int? SetMode(
 		char option,
@@ -407,28 +292,6 @@ public static class Command {
 		}
 		multiplier = BigInteger.Zero;
 		return false;
-	}
-
-	private static string? ResolveLongOption(
-		string prefix
-	) {
-		if ( string.IsNullOrEmpty( prefix ) ) {
-			return null;
-		}
-		string? match = null;
-		foreach ( var candidate in new[] { "input", "output", "error", "help", "version" } ) {
-			if ( !candidate.StartsWith(
-				prefix,
-				StringComparison.Ordinal
-			) ) {
-				continue;
-			}
-			if ( null != match ) {
-				return null;
-			}
-			match = candidate;
-		}
-		return match;
 	}
 
 	private static int FailWithHelp(

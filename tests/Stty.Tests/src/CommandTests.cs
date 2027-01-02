@@ -5,6 +5,14 @@ using Xunit;
 
 /// <summary>Tests the <c>stty</c> command boundary.</summary>
 public sealed class CommandTests {
+	[Fact]
+	public void KeepsNegativeSettingsAndTreatsDeviceNamesAsValues() {
+		var options = SttyOptions.Parse( [ "-echo", "-F", "-device", "-icanon", "--", "-a" ] );
+
+		Assert.Equal( "-device", options.File );
+		Assert.Equal( new[] { "-echo", "-icanon", "-a" }, options.Settings );
+	}
+
 	/// <summary>Verifies machine-readable reporting uses the shared codec.</summary>
 	[Fact]
 	public async Task SavePrintsSerializedMode() {

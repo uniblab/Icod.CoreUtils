@@ -3,6 +3,9 @@
 
 namespace Icod.CoreUtils.ChRoot;
 
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
+
 /// <summary>Implements GNU Coreutils 9.11 <c>chroot</c>.</summary>
 public static class Command {
 	private const int Success = 0;
@@ -124,117 +127,36 @@ could not be invoked, and 127 means COMMAND could not be found.
 		}
 	}
 
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "groups", null, [ "groups" ], OptionValueArity.Required ),
+			new OptionDefinition( "userspec", null, [ "userspec" ], OptionValueArity.Required ),
+			new OptionDefinition( "skip-chdir", null, [ "skip-chdir" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder, AllowLongOptionAbbreviations = true }
+	);
+
 	private static ParsedArguments ParseArguments( IReadOnlyList<string> args ) {
 		ArgumentNullException.ThrowIfNull( args );
-		var parsed = new ParsedArguments();
-		var index = 0;
-		var optionsEnded = false;
-		while ( index < args.Count ) {
-			var token = args[ index ];
-			if ( optionsEnded || "-" == token || !token.StartsWith( '-' ) ) {
-				break;
-			}
-			if ( "--" == token ) {
-				optionsEnded = true;
-				index++;
-				break;
-			}
-			if ( !token.StartsWith( "--", StringComparison.Ordinal ) ) {
-				parsed.Error = $"chroot: invalid option -- '{token[ 1.. ]}'";
-				return parsed;
-			}
-			var equals = token.IndexOf( '=' );
-			var name = 0 <= equals
-				? token[ 2..equals ]
-				: token[ 2.. ]
-			;
-			var option = ResolveLongOption(
-				name
-			);
-			if ( null == option ) {
-				parsed.Error = $"chroot: unrecognized option '{token}'";
-				return parsed;
-			}
-			string? attached = null;
-			if ( 0 <= equals ) {
-				attached = token[ ( equals + 1 ).. ];
-			}
-			switch ( option ) {
-				case "groups":
-					if ( null == attached ) {
-						if ( index + 1 >= args.Count ) {
-							parsed.Error = "chroot: option '--groups' requires an argument";
-							return parsed;
-						}
-						index++;
-						attached = args[ index ];
-					}
-					parsed.GroupsSpec = attached;
-					break;
-				case "userspec":
-					if ( null == attached ) {
-						if ( index + 1 >= args.Count ) {
-							parsed.Error = "chroot: option '--userspec' requires an argument";
-							return parsed;
-						}
-						index++;
-						attached = args[ index ];
-					}
-					if ( attached.EndsWith( ':' ) && 0 < attached.Length ) {
-						attached = attached[ ..^1 ];
-					}
-					parsed.UserSpec = attached;
-					break;
-				case "skip-chdir":
-					if ( null != attached ) {
-						parsed.Error = "chroot: option '--skip-chdir' doesn't allow an argument";
-						return parsed;
-					}
-					parsed.SkipChdir = true;
-					break;
-				case "help":
-					if ( null != attached ) {
-						parsed.Error = "chroot: option '--help' doesn't allow an argument";
-						return parsed;
-					}
-					parsed.ShowHelp = true;
-					return parsed;
-				case "version":
-					if ( null != attached ) {
-						parsed.Error = "chroot: option '--version' doesn't allow an argument";
-						return parsed;
-					}
-					parsed.ShowVersion = true;
-					return parsed;
-			}
-			index++;
+		var result = Parser.Parse( args );
+		var info = SharedUtils.GetInformationalOption( result );
+		if ( info is not null ) {
+			return new ParsedArguments { ShowHelp = info == "help", ShowVersion = info == "version" };
 		}
-		if ( parsed.ShowHelp || parsed.ShowVersion ) {
-			return parsed;
+		if ( !result.IsSuccess ) {
+			return new ParsedArguments { Error = OptionDiagnosticFormatter.Format( "chroot", result.Errors[ 0 ] ) };
 		}
-		if ( index >= args.Count ) {
-			return parsed;
-		}
-		parsed.RootDirectory = args[ index ];
-		index++;
-		for ( ; index < args.Count; index++ ) {
-			parsed.Command.Add( args[ index ] );
-		}
+		var userSpec = result.GetLastValue( "userspec" );
+		var parsed = new ParsedArguments {
+			GroupsSpec = result.GetLastValue( "groups" ),
+			UserSpec = userSpec is not null && userSpec.EndsWith( ':' ) ? userSpec[ ..^1 ] : userSpec,
+			SkipChdir = result.HasOption( "skip-chdir" ),
+			RootDirectory = result.Operands.FirstOrDefault()
+		};
+		parsed.Command.AddRange( result.Operands.Skip( 1 ) );
 		return parsed;
-	}
-
-	private static string? ResolveLongOption( string name ) {
-		string[] options = [ "groups", "userspec", "skip-chdir", "help", "version" ];
-		var matches = options.Where(
-			option => option.StartsWith(
-				name,
-				StringComparison.Ordinal
-			)
-		).ToArray();
-		return 1 == matches.Length
-			? matches[ 0 ]
-			: null
-		;
 	}
 
 	private static string NormalizeLineEndings( string value ) {

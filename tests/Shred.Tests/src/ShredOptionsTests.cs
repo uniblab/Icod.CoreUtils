@@ -5,6 +5,15 @@ using Xunit;
 
 /// <summary>Verifies the GNU-compatible <c>shred</c> option model.</summary>
 public sealed class ShredOptionsTests {
+	[Fact]
+	public void OptionalRemovalModeDoesNotConsumeATargetOrFollowingShortOption() {
+		var options = ShredOptions.Parse( [ "--remove", "wipe", "-uvn2", "--", "-file" ] );
+		Assert.Equal( new[] { "wipe", "-file" }, options.Targets );
+		Assert.Equal( ShredRemovalMode.WipeSync, options.RemovalMode );
+		Assert.True( options.Verbose );
+		Assert.Equal( 2, options.Iterations );
+	}
+
 	/// <summary>Verifies the default pass count and preservation policy.</summary>
 	[Fact]
 	public void UsesDocumentedDefaults() {

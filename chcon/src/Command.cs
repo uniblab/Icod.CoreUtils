@@ -7,6 +7,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.CommandFramework.Platform;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
@@ -16,18 +18,35 @@ public static class Command {
 	private const int Failure = 1;
 	private const int ENoData = 61;
 
-	private enum TraversalPolicy {
-		Physical,
-		CommandLine,
-		Logical
-	}
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "dereference", null, [ "dereference" ] ),
+			new OptionDefinition( "no-dereference", 'h', [ "no-dereference" ] ),
+			new OptionDefinition( "recursive", 'R', [ "recursive" ] ),
+			new OptionDefinition( "verbose", 'v', [ "verbose" ] ),
+			new OptionDefinition( "preserve-root", null, [ "preserve-root" ] ),
+			new OptionDefinition( "no-preserve-root", null, [ "no-preserve-root" ] ),
+			new OptionDefinition( "reference", null, [ "reference" ], OptionValueArity.Required ),
+			new OptionDefinition( "user", 'u', [ "user" ], OptionValueArity.Required ),
+			new OptionDefinition( "role", 'r', [ "role" ], OptionValueArity.Required ),
+			new OptionDefinition( "type", 't', [ "type" ], OptionValueArity.Required ),
+			new OptionDefinition( "range", 'l', [ "range" ], OptionValueArity.Required ),
+			new OptionDefinition( "compat", 'f' ),
+			new OptionDefinition( "follow-roots", 'H' ),
+			new OptionDefinition( "logical", 'L' ),
+			new OptionDefinition( "physical", 'P' ),
+			new OptionDefinition( "help", '?', [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
 
 	private sealed class Options {
 		public bool Recursive { get; set; }
 		public bool Verbose { get; set; }
 		public bool PreserveRoot { get; set; }
 		public bool? Dereference { get; set; }
-		public TraversalPolicy Traversal { get; set; } = TraversalPolicy.Physical;
+		public SymbolicLinkTraversalMode Traversal { get; set; } = SymbolicLinkTraversalMode.Never;
 		public string? Reference { get; set; }
 		public string? User { get; set; }
 		public string? Role { get; set; }
@@ -48,11 +67,18 @@ public static class Command {
 		stdout ??= Console.Out;
 		stderr ??= Console.Error;
 
-		if ( TryHandleInformationalOption( args, stdout, out var informationalStatus ) )
-			return ValueTask.FromResult( informationalStatus );
-
-		if ( !TryParse( args, stderr, out var options ) )
+		var parsed = Parser.Parse( args );
+		switch ( SharedUtils.GetInformationalOption( parsed ) ) {
+			case "help":
+				PrintHelp( stdout );
+				return ValueTask.FromResult( 0 );
+			case "version":
+				stdout.WriteLine( "chcon (Icod.CoreUtils) 9.11-compatible" );
+				return ValueTask.FromResult( 0 );
+		}
+		if ( !TryParse( parsed, stderr, out var options ) ) {
 			return ValueTask.FromResult( Failure );
+		}
 
 		if ( cancellationToken.IsCancellationRequested ) {
 			stderr.WriteLine( "chcon: operation canceled" );
@@ -98,7 +124,7 @@ public static class Command {
 			return Failure;
 		}
 
-		var dereference = options.Dereference ?? ( options.Recursive ? options.Traversal != TraversalPolicy.Physical : true );
+		var dereference = options.Dereference ?? ( options.Recursive ? options.Traversal != SymbolicLinkTraversalMode.Never : true );
 		if ( !options.Recursive ) {
 			var nonrecursiveFailure = false;
 			foreach ( var operand in operands ) {
@@ -141,11 +167,7 @@ public static class Command {
 		}
 
 		var traversalOptions = new PathTraversalOptions {
-			SymbolicLinkMode = options.Traversal switch {
-				TraversalPolicy.CommandLine => SymbolicLinkTraversalMode.RootsOnly,
-				TraversalPolicy.Logical => SymbolicLinkTraversalMode.Always,
-				_ => SymbolicLinkTraversalMode.Never
-			},
+			SymbolicLinkMode = options.Traversal,
 			FileSystemBoundaryMode = FileSystemBoundaryMode.CrossFileSystems,
 			ChildOrder = PathTraversalChildOrder.Provider,
 			ErrorMode = PathTraversalErrorMode.Continue
@@ -214,114 +236,50 @@ public static class Command {
 		return false;
 	}
 
-	private static bool TryParse( string[] args, TextWriter stderr, out Options options ) {
+	private static bool TryParse( OptionParseResult parsed, TextWriter stderr, out Options options ) {
 		options = new Options();
-		var endOptions = false;
-		for ( var i = 0; i < args.Length; i++ ) {
-			var arg = args[i];
-			if ( endOptions || arg.Length == 0 || arg[0] != '-' || arg == "-" ) {
-				options.Operands.Add( arg );
-				continue;
-			}
-			if ( arg == "--" ) {
-				endOptions = true;
-				continue;
-			}
-
-			if ( arg.StartsWith( "--", StringComparison.Ordinal ) ) {
-				if ( !ParseLongOption( args, ref i, arg, options, stderr ) )
-					return false;
-				continue;
-			}
-
-			if ( !ParseShortOptions( args, ref i, arg, options, stderr ) )
-				return false;
+		if ( !parsed.IsSuccess ) {
+			return Error( stderr, SharedUtils.FormatOptionErrorDetail( "chcon", parsed.Errors[ 0 ] ) );
 		}
-
-		if ( options.Reference is not null && options.HasComponents )
+		options.Operands.AddRange( parsed.Operands );
+		options.Recursive = parsed.HasOption( "recursive" );
+		options.Verbose = parsed.HasOption( "verbose" );
+		options.Reference = parsed.GetLastValue( "reference" );
+		options.User = parsed.GetLastValue( "user" );
+		options.Role = parsed.GetLastValue( "role" );
+		options.Type = parsed.GetLastValue( "type" );
+		options.Range = parsed.GetLastValue( "range" );
+		foreach ( var option in parsed.Options ) {
+			if ( option.Value is { Length: 0 } && option.Spelling.StartsWith( "--", StringComparison.Ordinal ) ) {
+				return Error( stderr, $"option '{option.Spelling}' requires a non-empty argument" );
+			}
+			switch ( option.Definition.Key ) {
+				case "dereference": options.Dereference = true; break;
+				case "no-dereference": options.Dereference = false; break;
+				case "preserve-root": options.PreserveRoot = true; break;
+				case "no-preserve-root": options.PreserveRoot = false; break;
+				case "follow-roots": options.Traversal = SymbolicLinkTraversalMode.RootsOnly; break;
+				case "logical": options.Traversal = SymbolicLinkTraversalMode.Always; break;
+				case "physical": options.Traversal = SymbolicLinkTraversalMode.Never; break;
+			}
+		}
+		if ( options.Reference is not null && options.HasComponents ) {
 			return Error( stderr, "conflicting security context specifiers given" );
-		if ( options.Reference is not null && options.Operands.Count == 0 )
-			return Error( stderr, "missing file operand" );
-		if ( options.Reference is null && options.HasComponents && options.Operands.Count == 0 )
-			return Error( stderr, "missing file operand" );
-		if ( options.Reference is null && !options.HasComponents && options.Operands.Count < 2 )
-			return Error( stderr, "missing operand after security context" );
-
-		if ( options.Recursive && options.Dereference == true && options.Traversal == TraversalPolicy.Physical )
-			return Error( stderr, "-R --dereference requires either -H or -L" );
-		if ( options.Recursive && options.Dereference == false && options.Traversal != TraversalPolicy.Physical )
-			return Error( stderr, "-R -h requires -P" );
-		return true;
-	}
-
-	private static bool ParseLongOption( string[] args, ref int index, string arg, Options options, TextWriter stderr ) {
-		var equals = arg.IndexOf( '=' );
-		var name = equals < 0 ? arg : arg[..equals];
-		var inlineValue = equals < 0 ? null : arg[( equals + 1 )..];
-		switch ( name ) {
-			case "--dereference": options.Dereference = true; return RequireNoInlineValue( inlineValue, name, stderr );
-			case "--no-dereference": options.Dereference = false; return RequireNoInlineValue( inlineValue, name, stderr );
-			case "--recursive": options.Recursive = true; return RequireNoInlineValue( inlineValue, name, stderr );
-			case "--verbose": options.Verbose = true; return RequireNoInlineValue( inlineValue, name, stderr );
-			case "--preserve-root": options.PreserveRoot = true; return RequireNoInlineValue( inlineValue, name, stderr );
-			case "--no-preserve-root": options.PreserveRoot = false; return RequireNoInlineValue( inlineValue, name, stderr );
-			case "--reference": return TryTakeValue( args, ref index, inlineValue, name, stderr, value => options.Reference = value );
-			case "--user": return TryTakeValue( args, ref index, inlineValue, name, stderr, value => options.User = value );
-			case "--role": return TryTakeValue( args, ref index, inlineValue, name, stderr, value => options.Role = value );
-			case "--type": return TryTakeValue( args, ref index, inlineValue, name, stderr, value => options.Type = value );
-			case "--range": return TryTakeValue( args, ref index, inlineValue, name, stderr, value => options.Range = value );
-			default: return Error( stderr, $"unrecognized option '{arg}'" );
 		}
-	}
-
-	private static bool ParseShortOptions( string[] args, ref int index, string arg, Options options, TextWriter stderr ) {
-		for ( var p = 1; p < arg.Length; p++ ) {
-			var option = arg[p];
-			switch ( option ) {
-				case 'R': options.Recursive = true; break;
-				case 'v': options.Verbose = true; break;
-				case 'f': break; // GNU compatibility no-op retained by upstream source.
-				case 'h': options.Dereference = false; break;
-				case 'H': options.Traversal = TraversalPolicy.CommandLine; break;
-				case 'L': options.Traversal = TraversalPolicy.Logical; break;
-				case 'P': options.Traversal = TraversalPolicy.Physical; break;
-				case 'u': case 'r': case 't': case 'l': {
-					string value;
-					if ( p + 1 < arg.Length ) {
-						value = arg[( p + 1 )..];
-						p = arg.Length;
-					} else if ( index + 1 < args.Length ) {
-						value = args[++index];
-					} else {
-						return Error( stderr, $"option requires an argument -- '{option}'" );
-					}
-					if ( option == 'u' ) options.User = value;
-					else if ( option == 'r' ) options.Role = value;
-					else if ( option == 't' ) options.Type = value;
-					else options.Range = value;
-					break;
-				}
-				default: return Error( stderr, $"invalid option -- '{option}'" );
+		if ( options.Reference is not null || options.HasComponents ) {
+			if ( options.Operands.Count == 0 ) {
+				return Error( stderr, "missing file operand" );
 			}
+		} else if ( options.Operands.Count < 2 ) {
+			return Error( stderr, "missing operand after security context" );
+		}
+		if ( options.Recursive && options.Dereference == true && options.Traversal == SymbolicLinkTraversalMode.Never ) {
+			return Error( stderr, "-R --dereference requires either -H or -L" );
+		}
+		if ( options.Recursive && options.Dereference == false && options.Traversal != SymbolicLinkTraversalMode.Never ) {
+			return Error( stderr, "-R -h requires -P" );
 		}
 		return true;
-	}
-
-	private static bool TryTakeValue( string[] args, ref int index, string? inlineValue, string name, TextWriter stderr, Action<string> setter ) {
-		var value = inlineValue;
-		if ( value is null ) {
-			if ( index + 1 >= args.Length )
-				return Error( stderr, $"option '{name}' requires an argument" );
-			value = args[++index];
-		}
-		if ( value.Length == 0 )
-			return Error( stderr, $"option '{name}' requires a non-empty argument" );
-		setter( value );
-		return true;
-	}
-
-	private static bool RequireNoInlineValue( string? value, string name, TextWriter stderr ) {
-		return value is null || Error( stderr, $"option '{name}' doesn't allow an argument" );
 	}
 
 	private static bool EnsureSelinux( ISelinuxPlatform platform, TextWriter stderr ) {
@@ -337,7 +295,7 @@ public static class Command {
 
 	private static async ValueTask<bool> IsRootOperandAsync(
 		string path,
-		TraversalPolicy traversal,
+		SymbolicLinkTraversalMode traversal,
 		IReadOnlyFileSystemProvider fileSystem,
 		CancellationToken cancellationToken
 	) {
@@ -348,7 +306,7 @@ public static class Command {
 				return true;
 
 			var root = await fileSystem.ObserveAsync( "/", true, cancellationToken ).ConfigureAwait( false );
-			var candidate = await fileSystem.ObserveAsync( path, traversal != TraversalPolicy.Physical, cancellationToken ).ConfigureAwait( false );
+			var candidate = await fileSystem.ObserveAsync( path, traversal != SymbolicLinkTraversalMode.Never, cancellationToken ).ConfigureAwait( false );
 			return root.EntryIdentity.IsAvailable
 				&& candidate.EntryIdentity.IsAvailable
 				&& root.EntryIdentity == candidate.EntryIdentity;
@@ -358,52 +316,6 @@ public static class Command {
 			// Normal operand diagnostics will report inaccessible paths later.
 			return false;
 		}
-	}
-
-	private static bool TryHandleInformationalOption( string[] args, TextWriter stdout, out int status ) {
-		status = 0;
-		for ( var i = 0; i < args.Length; i++ ) {
-			var arg = args[i];
-			if ( arg == "--" )
-				break;
-			if ( arg == "--help" || arg == "-?" ) {
-				PrintHelp( stdout );
-				return true;
-			}
-			if ( arg == "--version" ) {
-				stdout.WriteLine( "chcon (Icod.CoreUtils) 9.11-compatible" );
-				return true;
-			}
-
-			if ( arg is "--reference" or "--user" or "--role" or "--type" or "--range" ) {
-				if ( i + 1 < args.Length )
-					i++;
-				continue;
-			}
-			if ( arg.StartsWith( "--reference=", StringComparison.Ordinal )
-				|| arg.StartsWith( "--user=", StringComparison.Ordinal )
-				|| arg.StartsWith( "--role=", StringComparison.Ordinal )
-				|| arg.StartsWith( "--type=", StringComparison.Ordinal )
-				|| arg.StartsWith( "--range=", StringComparison.Ordinal )
-				|| arg is "--dereference" or "--no-dereference" or "--recursive" or "--verbose" or "--preserve-root" or "--no-preserve-root" )
-				continue;
-			if ( arg.StartsWith( "--", StringComparison.Ordinal ) )
-				return false;
-
-			if ( arg.Length > 1 && arg[0] == '-' ) {
-				for ( var p = 1; p < arg.Length; p++ ) {
-					var option = arg[p];
-					if ( option is 'R' or 'v' or 'f' or 'h' or 'H' or 'L' or 'P' )
-						continue;
-					if ( option is not ( 'u' or 'r' or 't' or 'l' ) )
-						return false;
-					if ( p + 1 == arg.Length && i + 1 < args.Length )
-						i++;
-					break;
-				}
-			}
-		}
-		return false;
 	}
 
 	private static bool Error( TextWriter stderr, string message ) {

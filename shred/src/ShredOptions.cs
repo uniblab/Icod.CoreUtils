@@ -1,6 +1,8 @@
 namespace Icod.CoreUtils.Shred;
 
 using System.Globalization;
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 
 /// <summary>Specifies how a named target is removed after overwriting.</summary>
 public enum ShredRemovalMode {
@@ -46,33 +48,57 @@ public sealed class ShredOptions {
 	/// <summary>Gets the target operands.</summary>
 	public List<string> Targets { get; } = new();
 
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "force", 'f', [ "force" ] ),
+			new OptionDefinition( "iterations", 'n', [ "iterations" ], OptionValueArity.Required ),
+			new OptionDefinition( "random-source", null, [ "random-source" ], OptionValueArity.Required ),
+			new OptionDefinition( "size", 's', [ "size" ], OptionValueArity.Required ),
+			new OptionDefinition( "remove-short", 'u' ),
+			new OptionDefinition( "remove", null, [ "remove" ], OptionValueArity.Optional ),
+			new OptionDefinition( "verbose", 'v', [ "verbose" ] ),
+			new OptionDefinition( "exact", 'x', [ "exact" ] ),
+			new OptionDefinition( "zero", 'z', [ "zero" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
+
 	/// <summary>Parses GNU-style short and long <c>shred</c> options.</summary>
 	/// <param name="args">The command-line arguments.</param>
 	/// <returns>The parsed option model.</returns>
 	/// <exception cref="ShredUsageException">An option or operand is invalid.</exception>
 	public static ShredOptions Parse( IReadOnlyList<string> args ) {
 		ArgumentNullException.ThrowIfNull( args );
-		var options = new ShredOptions();
-		var operandsOnly = false;
-
-		for ( var index = 0; index < args.Count; index++ ) {
-			var argument = args[ index ];
-			if ( operandsOnly || argument == "-" || !argument.StartsWith( '-' ) ) {
-				options.Targets.Add( argument );
-				continue;
+		var parsed = Parser.Parse( args );
+		if ( !parsed.IsSuccess ) {
+			throw new ShredUsageException( SharedUtils.FormatOptionErrorDetail( "shred", parsed.Errors[ 0 ] ) );
+		}
+		var options = new ShredOptions {
+			Force = parsed.HasOption( "force" ),
+			Verbose = parsed.HasOption( "verbose" ),
+			Exact = parsed.HasOption( "exact" ),
+			Zero = parsed.HasOption( "zero" ),
+			Help = parsed.HasOption( "help" ),
+			Version = parsed.HasOption( "version" )
+		};
+		options.Targets.AddRange( parsed.Operands );
+		foreach ( var option in parsed.Options ) {
+			switch ( option.Definition.Key ) {
+				case "iterations": options.Iterations = ParseIterations( option.Value! ); break;
+				case "size": options.Size = ParseSize( option.Value! ); break;
+				case "random-source":
+					if ( string.IsNullOrEmpty( option.Value ) ) {
+						throw new ShredUsageException( "option '--random-source' requires a nonempty file name" );
+					}
+					options.RandomSourcePath = option.Value;
+					break;
+				case "remove-short":
+				case "remove":
+					options.RemovalMode = option.Value is null ? ShredRemovalMode.WipeSync : ParseRemovalMode( option.Value );
+					break;
 			}
-
-			if ( argument == "--" ) {
-				operandsOnly = true;
-				continue;
-			}
-
-			if ( argument.StartsWith( "--", StringComparison.Ordinal ) ) {
-				ParseLongOption( options, argument, args, ref index );
-				continue;
-			}
-
-			ParseShortOptions( options, argument, args, ref index );
 		}
 
 		if ( !options.Help && !options.Version && options.Targets.Count == 0 ) {
@@ -86,123 +112,6 @@ public sealed class ShredOptions {
 		}
 
 		return options;
-	}
-
-	private static void ParseLongOption( ShredOptions options, string argument, IReadOnlyList<string> args, ref int index ) {
-		var equals = argument.IndexOf( '=' );
-		var name = equals < 0 ? argument[ 2.. ] : argument[ 2..equals ];
-		var attachedValue = equals < 0 ? null : argument[ (equals + 1).. ];
-
-		switch ( name ) {
-			case "force":
-				RequireNoValue( name, attachedValue );
-				options.Force = true;
-				break;
-			case "iterations":
-				options.Iterations = ParseIterations( TakeRequiredValue( name, attachedValue, args, ref index ) );
-				break;
-			case "random-source":
-				options.RandomSourcePath = TakeRequiredValue( name, attachedValue, args, ref index );
-				if ( options.RandomSourcePath.Length == 0 ) {
-					throw new ShredUsageException( "option '--random-source' requires a nonempty file name" );
-				}
-				break;
-			case "size":
-				options.Size = ParseSize( TakeRequiredValue( name, attachedValue, args, ref index ) );
-				break;
-			case "remove":
-				options.RemovalMode = attachedValue is null
-					? ShredRemovalMode.WipeSync
-					: ParseRemovalMode( attachedValue );
-				break;
-			case "verbose":
-				RequireNoValue( name, attachedValue );
-				options.Verbose = true;
-				break;
-			case "exact":
-				RequireNoValue( name, attachedValue );
-				options.Exact = true;
-				break;
-			case "zero":
-				RequireNoValue( name, attachedValue );
-				options.Zero = true;
-				break;
-			case "help":
-				RequireNoValue( name, attachedValue );
-				options.Help = true;
-				break;
-			case "version":
-				RequireNoValue( name, attachedValue );
-				options.Version = true;
-				break;
-			default:
-				throw new ShredUsageException( string.Concat( "unrecognized option '--", name, "'" ) );
-		}
-	}
-
-	private static void ParseShortOptions( ShredOptions options, string argument, IReadOnlyList<string> args, ref int index ) {
-		for ( var offset = 1; offset < argument.Length; offset++ ) {
-			var option = argument[ offset ];
-			switch ( option ) {
-				case 'f':
-					options.Force = true;
-					break;
-				case 'u':
-					options.RemovalMode = ShredRemovalMode.WipeSync;
-					break;
-				case 'v':
-					options.Verbose = true;
-					break;
-				case 'x':
-					options.Exact = true;
-					break;
-				case 'z':
-					options.Zero = true;
-					break;
-				case 'n':
-				case 's': {
-					var value = offset + 1 < argument.Length
-						? argument[ (offset + 1).. ]
-						: TakeFollowingValue( option, args, ref index );
-					if ( option == 'n' ) {
-						options.Iterations = ParseIterations( value );
-					} else {
-						options.Size = ParseSize( value );
-					}
-					return;
-				}
-				default:
-					throw new ShredUsageException( string.Concat( "invalid option -- '", option, "'" ) );
-			}
-		}
-	}
-
-	private static string TakeFollowingValue( char option, IReadOnlyList<string> args, ref int index ) {
-		if ( index + 1 >= args.Count ) {
-			throw new ShredUsageException( string.Concat( "option requires an argument -- '", option, "'" ) );
-		}
-
-		index++;
-		return args[ index ];
-	}
-
-	private static string TakeRequiredValue( string name, string? attachedValue, IReadOnlyList<string> args, ref int index ) {
-		if ( attachedValue is not null ) {
-			return attachedValue;
-		}
-
-		if ( index + 1 >= args.Count ) {
-			throw new ShredUsageException( string.Concat( "option '--", name, "' requires an argument" ) );
-		}
-
-		index++;
-		return args[ index ];
-	}
-
-	private static void RequireNoValue( string name, string? value ) {
-		if ( value is not null ) {
-			throw new ShredUsageException( string.Concat( "option '--", name, "' does not allow an argument" ) );
-		}
 	}
 
 	private static int ParseIterations( string value ) {

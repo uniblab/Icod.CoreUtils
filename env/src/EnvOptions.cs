@@ -1,5 +1,7 @@
 namespace Icod.CoreUtils.Env;
 
+using Icod.CommandFramework.CommandLine;
+using Icod.CoreUtils.Shared;
 using Icod.Processes;
 
 /// <summary>
@@ -39,21 +41,25 @@ public sealed class EnvOptions {
 	/// <summary>Gets whether version information was requested.</summary>
 	public bool ShowVersion { get; internal set; }
 
-	private static readonly string[] LongOptionNames = [
-		"--argv0",
-		"--ignore-environment",
-		"--null",
-		"--unset",
-		"--chdir",
-		"--default-signal",
-		"--ignore-signal",
-		"--block-signal",
-		"--list-signal-handling",
-		"--debug",
-		"--split-string",
-		"--help",
-		"--version"
-	];
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "argv0", 'a', [ "argv0" ], OptionValueArity.Required ),
+			new OptionDefinition( "ignore-environment", 'i', [ "ignore-environment" ] ),
+			new OptionDefinition( "null", '0', [ "null" ] ),
+			new OptionDefinition( "unset", 'u', [ "unset" ], OptionValueArity.Required ),
+			new OptionDefinition( "chdir", 'C', [ "chdir" ], OptionValueArity.Required ),
+			new OptionDefinition( "default-signal", null, [ "default-signal" ], OptionValueArity.Optional ),
+			new OptionDefinition( "ignore-signal", null, [ "ignore-signal" ], OptionValueArity.Optional ),
+			new OptionDefinition( "block-signal", null, [ "block-signal" ], OptionValueArity.Optional ),
+			new OptionDefinition( "list-signal-handling", null, [ "list-signal-handling" ] ),
+			new OptionDefinition( "debug", 'v', [ "debug" ] ),
+			new OptionDefinition( "split-string", 'S', [ "split-string" ], OptionValueArity.Required ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.RequireOrder, AllowLongOptionAbbreviations = true }
+	);
+
 	private readonly List<string> _operands = [];
 	private readonly List<string> _unsetNames = [];
 
@@ -67,230 +73,59 @@ public sealed class EnvOptions {
 		ArgumentNullException.ThrowIfNull( originalEnvironment );
 		ArgumentNullException.ThrowIfNull( signalProvider );
 		var options = new EnvOptions();
-		var work = arguments.ToList();
-		var index = 0;
-		while ( index < work.Count ) {
-			var token = work[ index ];
-			if ( "--" == token ) {
-				options._operands.AddRange( work.Skip( index + 1 ) );
-				return options;
-			}
-			if ( "-" == token || token.Length < 2 || '-' != token[ 0 ] ) {
-				options._operands.AddRange( work.Skip( index ) );
-				return options;
-			}
-			if ( token.StartsWith( "--", StringComparison.Ordinal ) ) {
-				if ( ParseLongOption( options, work, ref index, originalEnvironment, signalProvider ) ) {
-					if ( options.ShowHelp || options.ShowVersion ) {
-						return options;
-					}
-					continue;
+		IReadOnlyList<string> work = arguments.ToArray();
+		while ( true ) {
+			var parsed = Parser.Parse( work );
+			var error = parsed.Errors.FirstOrDefault();
+			OptionOccurrence? split = null;
+			foreach ( var option in parsed.Options ) {
+				if ( error is not null && option.ArgumentIndex >= error.ArgumentIndex ) {
+					break;
 				}
-				throw new EnvUsageException( $"unrecognized option '{token}'" );
+				switch ( option.Definition.Key ) {
+					case "help": options.ShowHelp = true; return options;
+					case "version": options.ShowVersion = true; return options;
+					case "ignore-environment": options.IgnoreEnvironment = true; break;
+					case "null": options.NullOutput = true; break;
+					case "debug": options.Debug = true; break;
+					case "list-signal-handling": options.ListSignalHandling = true; break;
+					case "argv0": options.ArgumentZero = option.Value; break;
+					case "chdir": options.WorkingDirectory = option.Value; break;
+					case "unset": options._unsetNames.Add( option.Value! ); break;
+					case "default-signal":
+						ApplySignalDisposition( options.SignalPolicy, option.Value, ProcessSignalLaunchDisposition.Default, signalProvider );
+						ApplySignalMask( options.SignalPolicy, option.Value, false, signalProvider );
+						break;
+					case "ignore-signal":
+						ApplySignalDisposition( options.SignalPolicy, option.Value, ProcessSignalLaunchDisposition.Ignored, signalProvider );
+						break;
+					case "block-signal":
+						ApplySignalMask( options.SignalPolicy, option.Value, true, signalProvider );
+						break;
+					case "split-string": split = option; break;
+				}
+				if ( split is not null ) {
+					break;
+				}
 			}
-			if ( ParseShortOptions( options, work, ref index, originalEnvironment, signalProvider ) ) {
+			if ( split is not null ) {
+				// The expansion may introduce the command. Reparse the untouched tail with that boundary.
+				var token = split.OriginalToken;
+				var attached = token.StartsWith( "--", StringComparison.Ordinal )
+					? token.Contains( '=' )
+					: token.IndexOf( 'S' ) < token.Length - 1;
+				var tail = work.Skip( split.ArgumentIndex + ( attached ? 1 : 2 ) );
+				work = EnvSplitStringParser.Parse( split.Value!, originalEnvironment ).Concat( tail ).ToArray();
 				continue;
 			}
-		}
-		return options;
-	}
-
-	private static bool ParseLongOption(
-		EnvOptions options,
-		List<string> work,
-		ref int index,
-		ProcessEnvironment originalEnvironment,
-		IProcessSignalProvider signalProvider
-	) {
-		var token = work[ index ];
-		var equals = token.IndexOf( '=' );
-		var prefix = 0 <= equals ? token[ ..equals ] : token;
-		var attached = 0 <= equals ? token[ ( equals + 1 ).. ] : null;
-		var name = ResolveLongOption(
-			prefix,
-			out var ambiguous
-		);
-		if ( null == name ) {
-			if ( ambiguous ) {
-				throw new EnvUsageException(
-					$"option '{prefix}' is ambiguous"
-				);
+			if ( error is not null ) {
+				var suggestSplit = error.Kind == OptionParseErrorKind.UnknownShortOption
+					&& error.OptionName.Length == 1 && char.IsAscii( error.OptionName[ 0 ] )
+					&& char.IsWhiteSpace( error.OptionName[ 0 ] );
+				throw new EnvUsageException( SharedUtils.FormatOptionErrorDetail( "env", error ), suggestSplit );
 			}
-			return false;
-		}
-		switch ( name ) {
-			case "--help":
-				RequireNoAttachedValue( name, attached );
-				options.ShowHelp = true;
-				index++;
-				return true;
-			case "--version":
-				RequireNoAttachedValue( name, attached );
-				options.ShowVersion = true;
-				index++;
-				return true;
-			case "--ignore-environment":
-				RequireNoAttachedValue( name, attached );
-				options.IgnoreEnvironment = true;
-				index++;
-				return true;
-			case "--null":
-				RequireNoAttachedValue( name, attached );
-				options.NullOutput = true;
-				index++;
-				return true;
-			case "--debug":
-				RequireNoAttachedValue( name, attached );
-				options.Debug = true;
-				index++;
-				return true;
-			case "--list-signal-handling":
-				RequireNoAttachedValue( name, attached );
-				options.ListSignalHandling = true;
-				index++;
-				return true;
-			case "--argv0":
-				options.ArgumentZero = GetRequiredValue( work, ref index, name, attached );
-				return true;
-			case "--chdir":
-				options.WorkingDirectory = GetRequiredValue( work, ref index, name, attached );
-				return true;
-			case "--unset":
-				options._unsetNames.Add( GetRequiredValue( work, ref index, name, attached ) );
-				return true;
-			case "--split-string": {
-				var split = GetRequiredValue( work, ref index, name, attached );
-				RestartWithSplitString( work, ref index, split, originalEnvironment );
-				return true;
-			}
-			case "--default-signal":
-				ApplySignalDisposition( options.SignalPolicy, attached, ProcessSignalLaunchDisposition.Default, signalProvider );
-				ApplySignalMask( options.SignalPolicy, attached, false, signalProvider );
-				index++;
-				return true;
-			case "--ignore-signal":
-				ApplySignalDisposition( options.SignalPolicy, attached, ProcessSignalLaunchDisposition.Ignored, signalProvider );
-				index++;
-				return true;
-			case "--block-signal":
-				ApplySignalMask( options.SignalPolicy, attached, true, signalProvider );
-				index++;
-				return true;
-			default:
-				return false;
-		}
-	}
-
-	private static string? ResolveLongOption(
-		string prefix,
-		out bool ambiguous
-	) {
-		ambiguous = false;
-		string? match = null;
-		foreach ( var candidate in LongOptionNames ) {
-			if ( !candidate.StartsWith(
-				prefix,
-				StringComparison.Ordinal
-			) ) {
-				continue;
-			}
-			if ( candidate == prefix ) {
-				return candidate;
-			}
-			if ( null != match ) {
-				ambiguous = true;
-				return null;
-			}
-			match = candidate;
-		}
-		return match;
-	}
-
-	private static bool ParseShortOptions(
-		EnvOptions options,
-		List<string> work,
-		ref int index,
-		ProcessEnvironment originalEnvironment,
-		IProcessSignalProvider signalProvider
-	) {
-		var token = work[ index ];
-		for ( var offset = 1; offset < token.Length; offset++ ) {
-			var option = token[ offset ];
-			switch ( option ) {
-				case 'i': options.IgnoreEnvironment = true; break;
-				case '0': options.NullOutput = true; break;
-				case 'v': options.Debug = true; break;
-				case 'a':
-				case 'C':
-				case 'u':
-				case 'S': {
-					var attached = offset + 1 < token.Length ? token[ ( offset + 1 ).. ] : null;
-					string value;
-					if ( null != attached ) {
-						value = attached;
-						index++;
-					} else {
-						if ( index + 1 >= work.Count ) {
-							throw new EnvUsageException( $"option requires an argument -- '{option}'" );
-						}
-						value = work[ index + 1 ];
-						index += 2;
-					}
-					if ( 'a' == option ) options.ArgumentZero = value;
-					else if ( 'C' == option ) options.WorkingDirectory = value;
-					else if ( 'u' == option ) options._unsetNames.Add( value );
-					else RestartWithSplitString( work, ref index, value, originalEnvironment );
-					return true;
-				}
-				default:
-					if ( option is ' ' or '\t' or '\n' or '\v' or '\f' or '\r' ) {
-						throw new EnvUsageException(
-							$"invalid option -- '{option}'",
-							suggestSplitString: true
-						);
-					}
-					throw new EnvUsageException( $"invalid option -- '{option}'" );
-			}
-		}
-		index++;
-		return true;
-	}
-
-	private static void RestartWithSplitString(
-		List<string> work,
-		ref int index,
-		string value,
-		ProcessEnvironment originalEnvironment
-	) {
-		var remaining = work.Skip( index ).ToArray();
-		var split = EnvSplitStringParser.Parse( value, originalEnvironment );
-		work.Clear();
-		work.AddRange( split );
-		work.AddRange( remaining );
-		index = 0;
-	}
-
-	private static string GetRequiredValue(
-		List<string> work,
-		ref int index,
-		string option,
-		string? attached
-	) {
-		if ( null != attached ) {
-			index++;
-			return attached;
-		}
-		if ( index + 1 >= work.Count ) {
-			throw new EnvUsageException( $"option '{option}' requires an argument" );
-		}
-		var value = work[ index + 1 ];
-		index += 2;
-		return value;
-	}
-
-	private static void RequireNoAttachedValue( string option, string? attached ) {
-		if ( null != attached ) {
-			throw new EnvUsageException( $"option '{option}' doesn't allow an argument" );
+			options._operands.AddRange( parsed.Operands );
+			return options;
 		}
 	}
 
