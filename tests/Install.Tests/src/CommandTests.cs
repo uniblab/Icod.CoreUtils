@@ -1,10 +1,24 @@
 namespace Icod.CoreUtils.Install.Tests;
 
+using Icod.CommandFramework.Diagnostics;
 using InstallCommand = Icod.CoreUtils.Install.Command;
 using Xunit;
 
 /// <summary>Exercises Batch 45 <c>install</c> behavior.</summary>
 public sealed class CommandTests {
+	[Theory]
+	[InlineData( "--strip=yes" )]
+	[InlineData( "-d" )]
+	public async Task UsageErrorsHonorTheCallingProgramsName( string option ) {
+		using var error = new StringWriter();
+		var context = new CommandContext( "custom-install", TextReader.Null, TextWriter.Null, error );
+		var status = await InstallCommand.RunAsync( [ option ], context );
+
+		Assert.Equal( 1, status );
+		Assert.StartsWith( "custom-install: ", error.ToString() );
+		Assert.EndsWith( string.Concat( "Try 'custom-install --help' for more information.", Environment.NewLine ), error.ToString() );
+	}
+
 	[Fact]
 	public async Task ClusteredBackupOptionAfterSourceOverridesDisabledBackups() {
 		var root = CreateTemporaryDirectory();

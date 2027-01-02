@@ -152,7 +152,7 @@ public static class Command {
 		} catch ( OperationCanceledException ) when ( context.CancellationToken.IsCancellationRequested ) {
 			return CommandExitCodes.Canceled;
 		} catch ( IOException ex ) {
-			await WriteDiagnosticWithoutCancellationAsync( context, ex.Message ).ConfigureAwait( false );
+			await SharedUtils.ReportFailureAsync( context, ex.Message ).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
 		}
 	}
@@ -611,8 +611,8 @@ public static class Command {
 			rendered = ApplyPadding( rendered, options.Padding.Value, zeroPad: false );
 		}
 		if ( options.Debug && ScaleMode.None == options.From && ScaleMode.None == options.To && BigInteger.One == options.FromUnit && BigInteger.One == options.ToUnit ) {
-			await context.StandardError.WriteLineAsync(
-				string.Concat( context.ProgramName, ": no conversion option specified for '", token, "'" ).AsMemory(),
+			await context.Diagnostics.ErrorAsync(
+				string.Concat( "no conversion option specified for '", token, "'" ),
 				context.CancellationToken
 			).ConfigureAwait( false );
 		}
@@ -770,13 +770,5 @@ Reformat NUMBER(s), or numbers from standard input if none are specified.
       --version            output version information and exit
 """;
 		await writer.WriteLineAsync( help.AsMemory(), cancellationToken ).ConfigureAwait( false );
-	}
-
-	private static async Task WriteDiagnosticWithoutCancellationAsync( CommandContext context, string message ) {
-		try {
-			await context.StandardError.WriteLineAsync( string.Concat( context.ProgramName, ": ", message ) ).ConfigureAwait( false );
-		} catch ( IOException ) {
-			// There is no remaining diagnostic channel.
-		}
 	}
 }

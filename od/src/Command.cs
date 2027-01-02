@@ -6,6 +6,7 @@ using System.Text;
 using Icod.CoreUtils.Shared.BinaryFormatting;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
+using Icod.CoreUtils.Shared;
 using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 
@@ -144,10 +145,7 @@ public static class Command {
 				return CommandExitCodes.UsageError;
 			}
 			if ( null != options.Warning ) {
-				await context.StandardError.WriteLineAsync(
-					string.Concat( context.ProgramName, ": ", options.Warning ).AsMemory(),
-					context.CancellationToken
-				).ConfigureAwait( false );
+				await context.Diagnostics.ErrorAsync( options.Warning, context.CancellationToken ).ConfigureAwait( false );
 			}
 			var expansion = await PathnameOperandExpander.ExpandAsync(
 				options.Files,
@@ -173,10 +171,10 @@ public static class Command {
 		} catch ( OperationCanceledException ) when ( context.CancellationToken.IsCancellationRequested ) {
 			return CommandExitCodes.Canceled;
 		} catch ( IOException ex ) {
-			await WriteDiagnosticWithoutCancellationAsync( context, ex.Message ).ConfigureAwait( false );
+			await SharedUtils.ReportFailureAsync( context, ex.Message ).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
 		} catch ( UnauthorizedAccessException ex ) {
-			await WriteDiagnosticWithoutCancellationAsync( context, ex.Message ).ConfigureAwait( false );
+			await SharedUtils.ReportFailureAsync( context, ex.Message ).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
 		}
 	}
@@ -1026,17 +1024,6 @@ BSD behavior is best effort; the tested platforms are Windows, Ubuntu, and macOS
 			help.AsMemory(),
 			cancellationToken
 		);
-	}
-
-	private static async Task WriteDiagnosticWithoutCancellationAsync(
-		CommandContext context,
-		string message
-	) {
-		try {
-			await context.Diagnostics.ErrorAsync( message, CancellationToken.None ).ConfigureAwait( false );
-		} catch ( IOException ) {
-			// Nothing further can be reported when the diagnostic stream itself has failed.
-		}
 	}
 
 	private sealed class ConcatenatedInput : IAsyncDisposable {

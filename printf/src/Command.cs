@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using Icod.CommandFramework.Diagnostics;
+using Icod.CoreUtils.Shared;
 using Icod.CoreUtils.Shared.Formatting;
 
 /// <summary>Implements GNU-style <c>printf FORMAT [ARGUMENT]...</c>.</summary>
@@ -158,10 +159,10 @@ public static class Command {
 		} catch ( OperationCanceledException ) when ( context.CancellationToken.IsCancellationRequested ) {
 			return CommandExitCodes.Canceled;
 		} catch ( OverflowException ) {
-			await WriteDiagnosticWithoutCancellationAsync( context, "numeric value is too large" ).ConfigureAwait( false );
+			await SharedUtils.ReportFailureAsync( context, "numeric value is too large" ).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
 		} catch ( IOException ex ) {
-			await WriteDiagnosticWithoutCancellationAsync( context, ex.Message ).ConfigureAwait( false );
+			await SharedUtils.ReportFailureAsync( context, ex.Message ).ConfigureAwait( false );
 			return CommandExitCodes.Failure;
 		}
 	}
@@ -708,13 +709,5 @@ FORMAT supports C escapes and the conversions diouxXfFeEgGaAcCsSbq.
 %b expands escapes in its argument; %q prints a reusable shell representation.
 """;
 		await writer.WriteLineAsync( help.AsMemory(), cancellationToken ).ConfigureAwait( false );
-	}
-
-	private static async Task WriteDiagnosticWithoutCancellationAsync( CommandContext context, string message ) {
-		try {
-			await context.StandardError.WriteLineAsync( string.Concat( context.ProgramName, ": ", message ) ).ConfigureAwait( false );
-		} catch ( IOException ) {
-			// There is no remaining diagnostic channel.
-		}
 	}
 }

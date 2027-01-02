@@ -1,10 +1,24 @@
 namespace Icod.CoreUtils.Shared.Tests;
 
 using Icod.CommandFramework.CommandLine;
+using Icod.CommandFramework.Diagnostics;
 using Icod.CoreUtils.Shared;
 using Xunit;
 
 public sealed class SharedUtilsCompatibilityTests {
+
+	[Fact]
+	public async Task FailureReportingSurvivesCancellationAndClosedErrorOutput() {
+		using var error = new StringWriter();
+		var context = new CommandContext(
+			"example", TextReader.Null, TextWriter.Null, error, cancellationToken: new CancellationToken( true )
+		);
+
+		await SharedUtils.ReportFailureAsync( context, "failed" );
+		Assert.Equal( string.Concat( "example: failed", Environment.NewLine ), error.ToString() );
+		error.Close();
+		await SharedUtils.ReportFailureAsync( context, "second failure" );
+	}
 
 	[Fact]
 	public void InformationalOptionsRespectErrorsValuesAndTheChildCommand() {

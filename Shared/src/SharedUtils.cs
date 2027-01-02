@@ -26,6 +26,7 @@ namespace Icod.CoreUtils.Shared;
 using System;
 using System.Collections.Generic;
 using Icod.CommandFramework.CommandLine;
+using Icod.CommandFramework.Diagnostics;
 using Expressions::Icod.CommandFramework.RegularExpressions;
 
 /// <summary>
@@ -69,6 +70,16 @@ public static class SharedUtils {
 		);
 		await error.WriteAsync( message.AsMemory(), cancellationToken ).ConfigureAwait( false );
 		return 1;
+	}
+
+	/// <summary>Reports a prior failure even after cancellation, without masking it if the error stream is unavailable.</summary>
+	public static async ValueTask ReportFailureAsync( CommandContext context, string message ) {
+		ArgumentNullException.ThrowIfNull( context );
+		try {
+			await context.Diagnostics.ErrorAsync( message, CancellationToken.None ).ConfigureAwait( false );
+		} catch ( Exception exception ) when ( exception is IOException or InvalidOperationException ) {
+			// The original failure determines the exit status.
+		}
 	}
 
 	/// <summary>Formats a framework option error for a command that adds its own program prefix.</summary>
