@@ -32,6 +32,15 @@ using Expressions::Icod.CommandFramework.RegularExpressions;
 /// Shared helpers used by utilities.
 /// </summary>
 public static class SharedUtils {
+	/// <summary>Formats a framework option error for a command that adds its own program prefix.</summary>
+	public static string FormatOptionErrorDetail( string programName, OptionParseError error ) {
+		var diagnostic = OptionDiagnosticFormatter.Format( programName, error );
+		var prefix = string.Concat( programName, ": " );
+		return diagnostic.StartsWith( prefix, StringComparison.Ordinal )
+			? diagnostic[ prefix.Length.. ]
+			: diagnostic;
+	}
+
 	/// <summary>Returns the final path component using the current platform separators.</summary>
 	public static string Basename( string path ) {
 		if ( string.IsNullOrEmpty( path ) ) {

@@ -1,5 +1,6 @@
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.FileSystem.Traversal;
+using Icod.CoreUtils.Shared;
 using Icod.CoreUtils.Shared.FileSystem.Usage;
 
 namespace Icod.CoreUtils.DU;
@@ -100,8 +101,7 @@ public static class DuOptionParser {
 		var options = new DuOptions();
 		var parsed = Parser.Parse( arguments );
 		if ( !parsed.IsSuccess ) {
-			var diagnostic = OptionDiagnosticFormatter.Format( "du", parsed.Errors[ 0 ] );
-			throw new DuUsageException( diagnostic[ "du: ".Length.. ] );
+			throw new DuUsageException( SharedUtils.FormatOptionErrorDetail( "du", parsed.Errors[ 0 ] ) );
 		}
 		foreach ( var option in parsed.Options ) {
 			ApplyOption( options, option );
