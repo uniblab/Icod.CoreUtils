@@ -1,8 +1,12 @@
 # Icod.CoreUtils.Shared.Text
 
-This namespace now contains only the Coreutils-specific GNU tab-stop grammar retained after the general text substrate moved to the standalone `Icod.CommandFramework` package.
+Coreutils uses `Icod.CommandFramework.Text` for byte-preserving text units, logical lines, UTF-8 decoding, locale selection, display widths, display columns and tab-stop models.
 
-General byte-preserving text units, logical lines, UTF-8 decoding policy, locale classification, display-width calculation, display-column tracking, and tab-stop models are owned by `Icod.CommandFramework.Text`.
+## Byte classification and case conversion
+
+`PosixByte` reads the C locale from `Icod.Expressions.Locales.Profiles.C` once for each possible byte. It caches simple upper- and lowercase mappings and membership in the `alpha`, `alnum`, `blank`, `space`, `print` and `punct` classes. Bytes above 127 retain their values during case conversion.
+
+Use these lookups when the command operates on individual bytes under C rules. For example, `dd` can convert a block in place without decoding it. The `tr` set parser uses the locale directly for the full set of POSIX class names.
 
 ## Coreutils-owned tab-stop grammar
 
@@ -16,14 +20,3 @@ General byte-preserving text units, logical lines, UTF-8 decoding policy, locale
 - Empty specifications, redundant separators, prefix-only specifications, and zero-valued prefixed intervals retain the intended GNU compatibility behavior.
 
 The parser returns `TabStopParseResult` and structured `TabStopParseError` values. Successful results contain the reusable `Icod.CommandFramework.Text.TabStopSet` model.
-
-## Ownership boundary
-
-The following types remain in `Icod.CoreUtils.Shared.Text` because they encode GNU/Coreutils parsing policy:
-
-- `TabStopParser`
-- `TabStopParseResult`
-- `TabStopParseError`
-- `TabStopParseErrorCode`
-
-The reusable mechanisms consumed by those types belong to `Icod.CommandFramework.Text`.

@@ -50,7 +50,7 @@ Without `--keep-files`, files created by the current invocation are removed when
 
 ## PLATFORM NOTES
 
-The command spools input so it can read from a pipe. It uses `Icod.Expressions` 1.0.1 to match GNU basic regular expressions against each line's bytes, excluding the final line feed.
+The command uses the segmented byte reader and writer from `Icod.CommandFramework` to spool input from files and pipes. A line can span multiple buffers, and an unterminated final line stays unterminated. `Icod.Expressions` 1.0.1 matches GNU basic regular expressions against each line's bytes, excluding the final line feed.
 
 ## AUTHORS
 

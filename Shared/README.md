@@ -5,7 +5,7 @@
 ## External foundation dependencies
 
 - `Icod.CommandFramework` 3.0.0 supplies option parsing, diagnostics, record and stream I/O, temporary workspaces, pathname matching, Unicode display widths, filesystem operations, identity lookup and SELinux file contexts.
-- `Icod.Expressions` 1.0.1 supplies the regular-expression engine. Both packages define `TextDecodingMode` and `InvalidEncodingPolicy` in `Icod.CommandFramework.Text`. The `Expressions` assembly alias keeps their type identities distinct.
+- `Icod.Expressions` 1.0.1 supplies the regular-expression engine, POSIX character classes and C locale case mappings. Both packages define `TextDecodingMode` and `InvalidEncodingPolicy` in `Icod.CommandFramework.Text`. The `Expressions` assembly alias keeps their type identities distinct.
 - `Icod.Path` 1.1.0 owns canonical and platform-aware pathname behavior used by the suite.
 - `Icod.Terminal` 0.3.0 provides the terminal foundation consumed by shared command infrastructure.
 
@@ -39,9 +39,9 @@ The contracted library retains the following command-family behavior:
 - `Ordering`: Coreutils external-ordering policy and codecs, using framework record and temporary-resource contracts.
 - `Platform`: Coreutils-specific login, process-information, system-information, system-metrics, and user-information providers retained after the platform split.
 - `Ranges`: GNU positional range-list parsing and normalization.
-- `Text`: GNU tab-stop parsing policy. General byte/UTF-8 text units, display-width, and tab-stop value models are framework-owned.
+- [Text](src/Text/README.md) handles GNU tab-stop syntax and caches the Expressions C locale’s class and case lookups for byte-oriented commands. CommandFramework supplies the text units, display widths and tab-stop models.
 - `Time`: GNU date parsing/formatting and wall-clock mutation policy. Monotonic scheduling is framework-owned.
-- `SharedUtils` retains compatibility helpers. `SplitByPatternOrLines` compiles a slash-delimited pattern once per enumeration as a GNU extended regular expression. Each matching line starts a segment. A match on the first line leaves the initial segment empty. An invalid pattern raises `ArgumentException` when enumeration begins. A numeric token splits once before the specified one-based line.
+- `SharedUtils` handles help, version and usage diagnostics from CommandFramework parse results. It also retains compatibility helpers. `SplitByPatternOrLines` compiles a slash-delimited pattern once per enumeration as a GNU extended regular expression. Each matching line starts a segment. A match on the first line leaves the initial segment empty. An invalid pattern raises `ArgumentException` when enumeration begins. A numeric token splits once before the specified one-based line.
 
 ## Framework-owned filesystem mechanism
 

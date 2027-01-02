@@ -44,7 +44,9 @@ should import `Icod.CommandFramework.FileSystem.Modes` and rebuild.
 
 `nl`, `csplit`, `ptx`, `tac` and `expr` now use
 [Icod.Expressions 1.0.1](https://www.nuget.org/packages/Icod.Expressions/1.0.1).
-Their command-line options are unchanged.
+Their command-line options are unchanged. `tr` also uses this package for POSIX
+character classes. Commands that apply C locale case conversion to individual
+bytes share the same mappings, preserving every byte above `0x7F`.
 
 **In-process callers of `SharedUtils.SplitByPatternOrLines`** can use GNU
 extended regular expressions between slashes. For example, `/^[[:digit:]]+$/`
