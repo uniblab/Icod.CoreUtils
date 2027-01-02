@@ -7,6 +7,21 @@ using Xunit;
 
 /// <summary>Verifies shared ls, dir, and vdir command-line profiles.</summary>
 public sealed class DirectoryListingOptionParserTests {
+	/// <summary>Verifies optional arguments, clusters and the end of options.</summary>
+	[Fact]
+	public void AppliesOptionsInOrderAcrossOperands() {
+		var options = DirectoryListingOptionParser.Parse(
+			DirectoryListingProfile.Ls,
+			[ "--color", "file", "-l1w40", "-I*.tmp", "--", "-R" ],
+			CreateSnapshot( false )
+		);
+		Assert.Equal( DirectoryListingFormat.SingleColumn, options.Format );
+		Assert.Equal( 40, options.Width );
+		Assert.Equal( "*.tmp", Assert.Single( options.IgnorePatterns ) );
+		Assert.False( options.Recursive );
+		Assert.Equal( new[] { "file", "-R" }, options.Operands );
+	}
+
 	/// <summary>Verifies terminal-sensitive ls defaults and fixed dir/vdir profiles.</summary>
 	[Theory]
 	[InlineData( DirectoryListingProfile.Ls, true, DirectoryListingFormat.Columns )]

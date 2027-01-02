@@ -36,6 +36,30 @@ public sealed class SharedUtilsCompatibilityTests {
 	}
 
 	[Fact]
+	public void LegacyOptionsPreserveUnknownFlagsAndMissingValues() {
+		var result = SharedUtils.ParseOptions( [ "--ax", "-n10", "-n" ], "an:" );
+		Assert.True( result.flags.SetEquals( [ '-', 'a', 'x' ] ) );
+		Assert.Null( result.optionValues[ 'n' ] );
+		Assert.Empty( result.rest );
+	}
+
+	[Fact]
+	public void LegacyOptionsStopAtTheFirstOperandAndDoNotRewriteValues() {
+		var result = SharedUtils.ParseOptions( [ "-n", "--value", "file", "-a", "--" ], "an:" );
+		Assert.Empty( result.flags );
+		Assert.Equal( "--value", result.optionValues[ 'n' ] );
+		Assert.Equal( new[] { "file", "-a", "--" }, result.rest );
+	}
+
+	[Fact]
+	public void LegacyOptionsHonorExplicitEndOfOptions() {
+		var result = SharedUtils.ParseOptions( [ "-ax", "--", "-n" ], "an:" );
+		Assert.True( result.flags.SetEquals( [ 'a', 'x' ] ) );
+		Assert.Empty( result.optionValues );
+		Assert.Equal( "-n", Assert.Single( result.rest ) );
+	}
+
+	[Fact]
 	public void ParseAssignmentsKeepsLastValueIgnoringCase() {
 		var result = SharedUtils.ParseAssignments(
 			new string[ 3 ] { "Name=one", "NAME=two", "invalid" }

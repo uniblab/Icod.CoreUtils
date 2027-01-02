@@ -25,6 +25,7 @@ namespace Icod.CoreUtils.Shared;
 
 using System;
 using System.Collections.Generic;
+using Icod.CommandFramework.CommandLine;
 using Expressions::Icod.CommandFramework.RegularExpressions;
 
 /// <summary>
@@ -46,56 +47,50 @@ public static class SharedUtils {
 	}
 
 	/// <summary>Parses the legacy short-option specification used by existing commands.</summary>
-	/// <remarks>New commands should use <see cref="Icod.CommandFramework.CommandLine.OptionParser"/>.</remarks>
+	/// <remarks>Unknown flags are retained and a missing required value is reported as null.</remarks>
 	public static (HashSet<char> flags, Dictionary<char, string?> optionValues, string[] rest) ParseOptions( string[] args, string optSpec ) {
+		ArgumentNullException.ThrowIfNull( args );
+		ArgumentNullException.ThrowIfNull( optSpec );
+		var definitions = new List<OptionDefinition>();
+		foreach ( var name in optSpec.Distinct() ) {
+			if ( name is ':' or '-' or '\0' || char.IsWhiteSpace( name ) ) {
+				continue;
+			}
+			var next = optSpec.IndexOf( name ) + 1;
+			var arity = next < optSpec.Length && ':' == optSpec[ next ]
+				? OptionValueArity.Required
+				: OptionValueArity.None;
+			definitions.Add( new OptionDefinition( name.ToString(), name, valueArity: arity ) );
+		}
 		var flags = new HashSet<char>();
 		var optionValues = new Dictionary<char, string?>();
-		var rest = new List<string>();
-		var i = 0;
-		for ( ; i < args.Length; i++ ) {
-			var a = args[ i ];
-			if ( !a.StartsWith( '-' ) || a == "-" ) {
-				break;
+		var settings = new OptionParserSettings { Ordering = OptionOrdering.RequireOrder };
+		// The legacy API treated a long-looking token as a cluster beginning with a '-' flag.
+		settings.TokenRewriteRules.Add( new OptionTokenRewriteRule( token => {
+			if ( !token.StartsWith( "--", StringComparison.Ordinal ) ) {
+				return null;
 			}
-
-			if ( a == "--" ) {
-				i++;
-				break;
-			}
-
-			for ( var j = 1; j < a.Length; j++ ) {
-				var opt = a[ j ];
-				var specIndex = optSpec.IndexOf( opt );
-				if ( specIndex < 0 ) {
-					_ = flags.Add( opt );
-					continue;
-				}
-
-				var expectsValue = specIndex + 1 < optSpec.Length && optSpec[ specIndex + 1 ] == ':';
-				if ( expectsValue ) {
-					string? val = null;
-					if ( j + 1 < a.Length ) {
-						val = a[ ( j + 1 ).. ];
-						j = a.Length;
-					} else {
-						if ( i + 1 < args.Length ) {
-							i++;
-							val = args[ i ];
-						}
-					}
-					optionValues[ opt ] = val;
-					break;
-				} else {
-					flags.Add( opt );
-				}
+			flags.Add( '-' );
+			var cluster = token.TrimStart( '-' );
+			return 0 == cluster.Length ? Array.Empty<string>() : [ string.Concat( "-", cluster ) ];
+		} ) );
+		var parsed = new OptionParser( definitions, settings ).Parse( args );
+		foreach ( var option in parsed.Options ) {
+			var name = option.Definition.ShortName!.Value;
+			if ( option.Definition.ValueArity == OptionValueArity.None ) {
+				flags.Add( name );
+			} else {
+				optionValues[ name ] = option.Value;
 			}
 		}
-
-		for ( ; i < args.Length; i++ ) {
-			rest.Add( args[ i ] );
+		foreach ( var error in parsed.Errors ) {
+			if ( OptionParseErrorKind.MissingOptionValue == error.Kind ) {
+				optionValues[ error.OptionName[ 0 ] ] = null;
+			} else {
+				flags.Add( error.OptionName[ 0 ] );
+			}
 		}
-
-		return (flags, optionValues, rest.ToArray());
+		return (flags, optionValues, parsed.Operands.ToArray());
 	}
 
 	/// <summary>Parses NAME=VALUE operands into a case-insensitive dictionary.</summary>

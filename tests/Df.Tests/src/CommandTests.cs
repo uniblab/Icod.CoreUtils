@@ -92,6 +92,27 @@ public sealed class CommandTests {
 		Assert.DoesNotContain( "89%", output.ToString() );
 	}
 
+	/// <summary>Checks ordered short clusters, attached values and the end of options.</summary>
+	[Fact]
+	public void ParsesMixedOptionsAndLeavesLiteralOperands() {
+		var options = DfOptionParser.Parse( [ "first", "-ahB2K", "-t", "ext4", "--output", "--", "-i" ] );
+		Assert.True( options.All );
+		Assert.Equal( 2048UL, options.SizePolicy?.BlockSize );
+		Assert.Equal( "ext4", Assert.Single( options.IncludedTypes ) );
+		Assert.True( options.OutputRequested );
+		Assert.Empty( options.OutputFields );
+		Assert.Equal( new[] { "first", "-i" }, options.Paths );
+	}
+
+	/// <summary>Checks that invalid options are rejected before querying the host.</summary>
+	[Theory]
+	[InlineData( "--sync=yes" )]
+	[InlineData( "--type" )]
+	[InlineData( "-aB" )]
+	public void RejectsInvalidOptionValues( string argument ) {
+		Assert.Throws<DfUsageException>( () => DfOptionParser.Parse( [ argument ] ) );
+	}
+
 	/// <summary>Verifies synchronization options obey last-option precedence.</summary>
 	[Fact]
 	public void ParsesSynchronizationPrecedence() {
