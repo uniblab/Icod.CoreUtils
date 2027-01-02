@@ -58,7 +58,9 @@ Checks the ID and version of `Icod.CoreUtils.<version>.nupkg` and compares its
 authors, copyright and license expression with the router project. The NuGet
 manifest must select the root `README.md`, whose bytes must match the file
 shown on GitHub. The router's own `coreutils/README.md` is a separate command
-manual. The tool payload must also contain `Icod.Expressions.dll`.
+manual. The tool payload must contain `Icod.Expressions.dll`. Its resolved
+version in `coreutils.deps.json` must match `IcodExpressionsVersion` in
+`Directory.Build.props`, which all five regex consumers share.
 
 ### `VerifyDistribution.ps1`
 

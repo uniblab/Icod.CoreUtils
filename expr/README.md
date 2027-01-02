@@ -49,7 +49,27 @@ A leading `--` ends option interpretation. `--help` and `--version` are recogniz
 
 ## PLATFORM NOTES
 
-Basic regular expressions use the shared fully managed GNU-compatible engine. Lexical comparison and logical-character behavior are supplied through the expression locale provider.
+The `:` and `match` operators use GNU basic regular expressions from `Icod.Expressions` 1.0.1. The expression locale provider supplies lexical comparison and logical-character operations.
+
+## IN-PROCESS CALLERS
+
+Starting with CoreUtils 2.0.0-alpha.1, the `Command.RunAsync` overload that accepts an `IRegularExpressionProvider` uses the interface from `Icod.Expressions`. The namespace is unchanged, but the assembly identity has changed. Rebuild callers of this overload and any custom providers against the new interface.
+
+If you also reference CommandFramework 2.x, give the Expressions package an alias in your project.
+
+```xml
+<ItemGroup>
+  <PackageReference Include="Icod.Expressions" Version="1.0.1" Aliases="Expressions" />
+</ItemGroup>
+```
+
+In C# files that use the provider, place the alias before the namespace and import the regex types through it.
+
+```csharp
+extern alias Expressions;
+
+using Expressions::Icod.CommandFramework.RegularExpressions;
+```
 
 ## PATHNAME GLOBBING
 

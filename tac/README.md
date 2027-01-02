@@ -20,7 +20,9 @@ The operand `-` is preserved and retains its standard-input meaning.
 
 `Icod.CoreUtils.Tac` is a managed .NET implementation of GNU Coreutils `tac(1)`, modeled on GNU Coreutils 9.11.
 
-For each input, records are located according to the selected separator and emitted in reverse order. With no operands, standard input is used. Fixed separators are matched as bytes; with `--regex`, the shared GNU-compatible regular-expression engine is used.
+For each input, `tac` locates records using the selected separator and writes them in reverse order. With no operands it reads standard input. Fixed separators match literal bytes. With `--regex`, `tac` uses `Icod.Expressions` 1.0.1 to search byte windows and preserves the original record bytes.
+
+The GNU Basic provider still selects the separator syntax. See [issue #190](https://github.com/uniblab/Icod.CoreUtils/issues/190) for the difference between Basic and Emacs repetition operators.
 
 ## OPTIONS
 

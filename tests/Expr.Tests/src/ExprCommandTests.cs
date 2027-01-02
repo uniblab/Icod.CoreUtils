@@ -1,13 +1,26 @@
+extern alias Expressions;
+
 namespace Icod.CoreUtils.Expr.Tests;
 
 using System.Globalization;
 using System.Numerics;
 using System.Text;
 using Icod.CommandFramework.Diagnostics;
-using Icod.CommandFramework.RegularExpressions;
+using Expressions::Icod.CommandFramework.RegularExpressions;
 using Xunit;
 
 public sealed class ExprCommandTests {
+	/// <summary>Checks the public overload used by callers that supply a regex provider.</summary>
+	[Fact]
+	public void RegexProviderParameterUsesExpressionsAssembly() {
+		var provider = typeof( IRegularExpressionProvider );
+		Assert.Equal( "Icod.Expressions", provider.Assembly.GetName().Name );
+		Assert.NotNull( typeof( Command ).GetMethod(
+			nameof( Command.RunAsync ),
+			[ typeof( string[] ), typeof( CommandContext ), provider, typeof( IExpressionLocaleProvider ) ]
+		) );
+	}
+
 	[Theory]
 	[InlineData( "hello", 0 )]
 	[InlineData( "0", 1 )]

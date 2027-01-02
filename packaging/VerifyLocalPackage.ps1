@@ -81,11 +81,30 @@ try {
         throw "Package '$packagePath' README.md differs from the repository README.md."
     }
 
-    if ($null -eq $archive.GetEntry('tools/net10.0/any/Icod.Expressions.dll')) {
+    $toolPath = 'tools/net10.0/any'
+    if ($null -eq $archive.GetEntry("$toolPath/Icod.Expressions.dll")) {
         throw "Package '$packagePath' is missing the Icod.Expressions runtime assembly."
+    }
+
+    # NuGet patch releases can share an assembly version. Check the resolved package version.
+    $manifest = $archive.GetEntry("$toolPath/coreutils.deps.json")
+    if ($null -eq $manifest) {
+        throw "Package '$packagePath' is missing the router dependency manifest."
+    }
+    $reader = [System.IO.StreamReader]::new($manifest.Open())
+    try {
+        $dependencies = ConvertFrom-Json -InputObject ($reader.ReadToEnd())
+    } finally {
+        $reader.Dispose()
+    }
+    [xml]$props = Get-Content -LiteralPath (Join-Path $repositoryRoot 'Directory.Build.props') -Raw
+    $expressionsVersion = $props.SelectSingleNode('/Project/PropertyGroup/IcodExpressionsVersion').InnerText.Trim()
+    $resolved = @($dependencies.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'Icod.Expressions/*' })
+    if (1 -ne $resolved.Count -or $resolved[0] -ne "Icod.Expressions/$expressionsVersion") {
+        throw "Expected Icod.Expressions/$expressionsVersion in '$packagePath', found '$($resolved -join ', ')'."
     }
 } finally {
     $archive.Dispose()
 }
 
-Write-Host "Validated Icod.CoreUtils $version, package metadata, root README.md and Icod.Expressions.dll."
+Write-Host "Validated Icod.CoreUtils $version, package metadata, root README.md and Icod.Expressions $expressionsVersion."
