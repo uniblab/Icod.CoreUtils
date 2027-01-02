@@ -82,10 +82,6 @@ try {
     }
 
     $toolPath = 'tools/net10.0/any'
-    if ($null -eq $archive.GetEntry("$toolPath/Icod.Expressions.dll")) {
-        throw "Package '$packagePath' is missing the Icod.Expressions runtime assembly."
-    }
-
     # NuGet patch releases can share an assembly version. Check the resolved package version.
     $manifest = $archive.GetEntry("$toolPath/coreutils.deps.json")
     if ($null -eq $manifest) {
@@ -98,13 +94,22 @@ try {
         $reader.Dispose()
     }
     [xml]$props = Get-Content -LiteralPath (Join-Path $repositoryRoot 'Directory.Build.props') -Raw
-    $expressionsVersion = $props.SelectSingleNode('/Project/PropertyGroup/IcodExpressionsVersion').InnerText.Trim()
-    $resolved = @($dependencies.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'Icod.Expressions/*' })
-    if (1 -ne $resolved.Count -or $resolved[0] -ne "Icod.Expressions/$expressionsVersion") {
-        throw "Expected Icod.Expressions/$expressionsVersion in '$packagePath', found '$($resolved -join ', ')'."
+    $foundations = [ordered]@{
+        'Icod.CommandFramework' = $props.SelectSingleNode('/Project/PropertyGroup/IcodCommandFrameworkVersion').InnerText.Trim()
+        'Icod.Expressions' = $props.SelectSingleNode('/Project/PropertyGroup/IcodExpressionsVersion').InnerText.Trim()
+    }
+    foreach ($name in $foundations.Keys) {
+        if ($null -eq $archive.GetEntry("$toolPath/$name.dll")) {
+            throw "Package '$packagePath' is missing the $name runtime assembly."
+        }
+        $expected = "$name/$($foundations[$name])"
+        $resolved = @($dependencies.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" })
+        if (1 -ne $resolved.Count -or $resolved[0] -ne $expected) {
+            throw "Expected $expected in '$packagePath', found '$($resolved -join ', ')'."
+        }
     }
 } finally {
     $archive.Dispose()
 }
 
-Write-Host "Validated Icod.CoreUtils $version, package metadata, root README.md and Icod.Expressions $expressionsVersion."
+Write-Host "Validated Icod.CoreUtils $version, package metadata, root README.md, Icod.CommandFramework $($foundations['Icod.CommandFramework']) and Icod.Expressions $($foundations['Icod.Expressions'])."

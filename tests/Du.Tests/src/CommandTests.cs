@@ -58,7 +58,38 @@ public sealed class CommandTests {
 		}
 	}
 
+	/// <summary>A file list may end with an unterminated pathname and use a UTF-8 BOM.</summary>
+	[Fact]
+	public async Task ReadsFinalUnterminatedFileName() {
+		var root = CreateTemporaryDirectory();
+		try {
+			var item = System.IO.Path.Combine( root, "file name" );
+			var list = System.IO.Path.Combine( root, "paths" );
+			await File.WriteAllBytesAsync( item, new byte[ 9 ] );
+			await File.WriteAllTextAsync( list, item, new System.Text.UTF8Encoding( true ) );
+			var output = new StringWriter();
+			var error = new StringWriter();
+			var status = await Icod.CoreUtils.DU.Command.RunAsync(
+				[ "-b", "--files0-from", list ], stdout: output, stderr: error
+			);
+			Assert.Equal( 0, status );
+			Assert.Equal( string.Empty, error.ToString() );
+			Assert.Contains( item, output.ToString() );
+		} finally {
+			Directory.Delete( root, true );
+		}
+	}
 
+	/// <summary>Optional values must not consume the next operand. Later options override earlier ones.</summary>
+	[Fact]
+	public void PreservesOptionOrderAndOperands() {
+		var options = DuOptionParser.Parse( [ "-L", "--time", "first", "-Hkd2", "--", "-S" ] );
+		Assert.True( options.ShowTime );
+		Assert.Equal( "mtime", options.TimeField );
+		Assert.Equal( 2, options.MaximumDepth );
+		Assert.Equal( Icod.CommandFramework.FileSystem.Traversal.SymbolicLinkTraversalMode.RootsOnly, options.SymbolicLinkMode );
+		Assert.Equal( new[] { "first", "-S" }, options.Paths );
+	}
 
 	/// <summary>Verifies zero-length NUL-delimited operands receive a controlled diagnostic.</summary>
 	[Fact]

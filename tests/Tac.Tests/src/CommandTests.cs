@@ -63,6 +63,17 @@ public sealed class CommandTests {
 		Assert.Equal( "bXXaXX"u8.ToArray(), result.Output );
 	}
 
+	/// <summary>Overlapping literal matches must not count a separator byte twice.</summary>
+	[Theory]
+	[InlineData( false, "baYxaba" )]
+	[InlineData( true, "ababaYx" )]
+	public async Task ConsumesEachLiteralSeparatorOnce( bool before, string expected ) {
+		string[] arguments = before ? [ "-b", "-s", "aba" ] : [ "-s", "aba" ];
+		var result = await RunAsync( arguments, new MemoryStream( "xababaY"u8.ToArray(), writable: false ) );
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Equal( System.Text.Encoding.UTF8.GetBytes( expected ), result.Output );
+	}
+
 	/// <summary>Verifies before mode attaches separators to the following records.</summary>
 	[Fact]
 	public async Task AttachesSeparatorBeforeRecords() {

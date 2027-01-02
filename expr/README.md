@@ -55,7 +55,7 @@ The `:` and `match` operators use GNU basic regular expressions from `Icod.Expre
 
 Starting with CoreUtils 2.0.0-alpha.1, the `Command.RunAsync` overload that accepts an `IRegularExpressionProvider` uses the interface from `Icod.Expressions`. The namespace is unchanged, but the assembly identity has changed. Rebuild callers of this overload and any custom providers against the new interface.
 
-If you also reference CommandFramework 2.x, give the Expressions package an alias in your project.
+When referencing both packages, use an assembly alias for `Icod.Expressions`. CommandFramework 3.0.0 removed its regex engine, but the two assemblies still share names for the text decoding mode and invalid-encoding policy.
 
 ```xml
 <ItemGroup>

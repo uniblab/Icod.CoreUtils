@@ -53,7 +53,7 @@ Invalid UTF-8 bytes contribute to byte counts and word-state handling but are no
 
 ## PLATFORM NOTES
 
-Byte input is never newline-normalized before counting. Display-width calculation handles tabs at eight-column stops, carriage returns, and Unicode scalar widths in managed code.
+Byte input is never newline-normalized before counting. `wc -L` uses the CommandFramework Unicode display-width provider. A scalar with indeterminate width contributes zero columns. Tabs advance to the next eight-column stop and a carriage return resets the cursor while preserving the maximum width reached.
 
 ## AUTHORS
 

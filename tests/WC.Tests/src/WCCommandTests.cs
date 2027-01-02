@@ -81,6 +81,9 @@ public sealed class WcCommandTests {
 	[Theory]
 	[InlineData( "abc\rx\n", "      3" )]
 	[InlineData( "abc\b\bX\n", "      4" )]
+	[InlineData( "\u231A\n", "      2" )]
+	[InlineData( "a\u1160b\n", "      2" )]
+	[InlineData( "a\u2028b\n", "      2" )]
 	public async Task MaximumLineLengthTracksDisplayCursorRules(
 		string input,
 		string expected

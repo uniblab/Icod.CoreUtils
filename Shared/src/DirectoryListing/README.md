@@ -9,9 +9,9 @@ This directory owns the Batch 46 implementation shared by `ls`, `dir`, `vdir`, a
 - `LsColors.cs` parses, serializes, and applies reusable `LS_COLORS` indicator and filename-pattern rules.
 - `DirColorsDatabase.cs` parses the user-facing color database, evaluates terminal selectors, exposes the built-in database, and emits Bourne- or C-shell setup commands.
 
-The engine consumes the authoritative filesystem metadata contracts rather than duplicating platform probes. Terminal attachment, geometry, color capability, environment capture, filename quoting, and control-character handling remain owned by `Icod.CoreUtils.Shared.Terminal` from Completion Gate F1.
+CommandFramework parses option tokens and compiles pathname patterns. The listing profiles keep their case-sensitive filters on every host. A hide or ignore pattern must explicitly name a leading period. Color rules can match a leading period with a wildcard, and later rules take precedence.
 
-This namespace remains a provisional `Icod.CoreUtils.Shared` incubation boundary. Its final ownership will be reviewed at Completion Gate G after consumers establish whether any presentation primitives are genuinely cross-suite.
+The engine measures Unicode scalars with the same `UnicodeDisplayWidthProvider` as `wc -L`. Listing layout handles configured tab stops and ignores ANSI color sequences.
 
 ## Executable profiles
 

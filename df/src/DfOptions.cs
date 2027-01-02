@@ -1,3 +1,4 @@
+using Icod.CommandFramework.CommandLine;
 using Icod.CoreUtils.Shared.FileSystem.Usage;
 
 namespace Icod.CoreUtils.Df;
@@ -44,40 +45,55 @@ public sealed class DfUsageException : Exception {
 
 /// <summary>Parses the GNU <c>df</c> option vocabulary used by Batch 47.</summary>
 public static class DfOptionParser {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "all", 'a', [ "all" ] ),
+			new OptionDefinition( "block-size", 'B', [ "block-size" ], OptionValueArity.Required ),
+			new OptionDefinition( "human-readable", 'h', [ "human-readable" ] ),
+			new OptionDefinition( "si", 'H', [ "si" ] ),
+			new OptionDefinition( "inodes", 'i', [ "inodes" ] ),
+			new OptionDefinition( "kibibytes", 'k' ),
+			new OptionDefinition( "local", 'l', [ "local" ] ),
+			new OptionDefinition( "portability", 'P', [ "portability" ] ),
+			new OptionDefinition( "print-type", 'T', [ "print-type" ] ),
+			new OptionDefinition( "total", null, [ "total" ] ),
+			new OptionDefinition( "type", 't', [ "type" ], OptionValueArity.Required ),
+			new OptionDefinition( "exclude-type", 'x', [ "exclude-type" ], OptionValueArity.Required ),
+			new OptionDefinition( "output", null, [ "output" ], OptionValueArity.Optional ),
+			new OptionDefinition( "sync", null, [ "sync" ] ),
+			new OptionDefinition( "no-sync", null, [ "no-sync" ] ),
+			new OptionDefinition( "compatibility", 'v' ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
+
 	/// <summary>Parses one invocation.</summary>
 	public static DfOptions Parse( IReadOnlyList<string> arguments ) {
 		ArgumentNullException.ThrowIfNull( arguments );
 		var options = new DfOptions();
-		var operandsOnly = false;
-		for ( var index = 0; index < arguments.Count; index++ ) {
-			var argument = arguments[ index ];
-			if ( operandsOnly || argument.Length < 2 || argument[ 0 ] != '-' ) {
-				options.Paths.Add( argument );
-				continue;
-			}
-			if ( argument == "--" ) {
-				operandsOnly = true;
-				continue;
-			}
-			if ( argument.StartsWith( "--", StringComparison.Ordinal ) ) {
-				ParseLong( argument[ 2.. ], arguments, ref index, options );
-			} else {
-				ParseShort( argument, arguments, ref index, options );
-			}
+		var parsed = Parser.Parse( arguments );
+		if ( !parsed.IsSuccess ) {
+			var diagnostic = OptionDiagnosticFormatter.Format( "df", parsed.Errors[ 0 ] );
+			throw new DfUsageException( diagnostic[ "df: ".Length.. ] );
 		}
+		foreach ( var option in parsed.Options ) {
+			ApplyOption( options, option );
+		}
+		options.Paths.AddRange( parsed.Operands );
 		if ( options.OutputRequested && options.Inodes ) throw new DfUsageException( "options -i and --output are mutually exclusive" );
 		if ( options.OutputRequested && options.Portability ) throw new DfUsageException( "options -P and --output are mutually exclusive" );
 		if ( options.OutputRequested && options.PrintType ) throw new DfUsageException( "options -T and --output are mutually exclusive" );
 		return options;
 	}
 
-	private static void ParseLong( string argument, IReadOnlyList<string> arguments, ref int index, DfOptions options ) {
-		var separator = argument.IndexOf( '=' );
-		var name = separator >= 0 ? argument[ ..separator ] : argument;
-		var value = separator >= 0 ? argument[ (separator + 1).. ] : null;
+	private static void ApplyOption( DfOptions options, OptionOccurrence option ) {
+		var name = option.Definition.Key;
+		var value = option.Value;
 		switch ( name ) {
 			case "all": options.All = true; return;
-			case "block-size": options.SizePolicy = Blocks( ReadValue( name, value, arguments, ref index ) ); return;
+			case "block-size": options.SizePolicy = Blocks( value! ); return;
 			case "human-readable": options.SizePolicy = new UsageSizePolicy( UsageSizeStyle.HumanReadable, 1 ); return;
 			case "si": options.SizePolicy = new UsageSizePolicy( UsageSizeStyle.Si, 1 ); return;
 			case "inodes": options.Inodes = true; return;
@@ -85,8 +101,8 @@ public static class DfOptionParser {
 			case "portability": options.Portability = true; return;
 			case "print-type": options.PrintType = true; return;
 			case "total": options.Total = true; return;
-			case "type": options.IncludedTypes.Add( ReadValue( name, value, arguments, ref index ) ); return;
-			case "exclude-type": options.ExcludedTypes.Add( ReadValue( name, value, arguments, ref index ) ); return;
+			case "type": options.IncludedTypes.Add( value! ); return;
+			case "exclude-type": options.ExcludedTypes.Add( value! ); return;
 			case "output":
 				options.OutputRequested = true;
 				if ( value is not null ) {
@@ -99,46 +115,13 @@ public static class DfOptionParser {
 			case "no-sync": options.Synchronize = false; return;
 			case "help": options.ShowHelp = true; return;
 			case "version": options.ShowVersion = true; return;
-			default: throw new DfUsageException( $"unrecognized option '--{name}'" );
-		}
-	}
-
-	private static void ParseShort( string argument, IReadOnlyList<string> arguments, ref int index, DfOptions options ) {
-		for ( var offset = 1; offset < argument.Length; offset++ ) {
-			switch ( argument[ offset ] ) {
-				case 'a': options.All = true; break;
-				case 'h': options.SizePolicy = new UsageSizePolicy( UsageSizeStyle.HumanReadable, 1 ); break;
-				case 'H': options.SizePolicy = new UsageSizePolicy( UsageSizeStyle.Si, 1 ); break;
-				case 'i': options.Inodes = true; break;
-				case 'k': options.SizePolicy = Blocks( 1024 ); break;
-				case 'l': options.Local = true; break;
-				case 'P': options.Portability = true; break;
-				case 'T': options.PrintType = true; break;
-				case 'B': options.SizePolicy = Blocks( UsageSizePolicy.ParseBlockSize( ReadShortValue( argument, ref offset, arguments, ref index, 'B' ) ) ); break;
-				case 't': options.IncludedTypes.Add( ReadShortValue( argument, ref offset, arguments, ref index, 't' ) ); break;
-				case 'x': options.ExcludedTypes.Add( ReadShortValue( argument, ref offset, arguments, ref index, 'x' ) ); break;
-				case 'v': break;
-				default: throw new DfUsageException( $"invalid option -- '{argument[ offset ]}'" );
-			}
+			case "kibibytes": options.SizePolicy = Blocks( 1024 ); return;
+			case "compatibility": return;
 		}
 	}
 
 	private static UsageSizePolicy Blocks( string value ) => Blocks( UsageSizePolicy.ParseBlockSize( value ) );
 	private static UsageSizePolicy Blocks( ulong value ) => new( UsageSizeStyle.Blocks, value );
-	private static string ReadValue( string name, string? value, IReadOnlyList<string> arguments, ref int index ) {
-		if ( value is not null ) return value;
-		if ( ++index >= arguments.Count ) throw new DfUsageException( $"option '--{name}' requires an argument" );
-		return arguments[ index ];
-	}
-	private static string ReadShortValue( string argument, ref int offset, IReadOnlyList<string> arguments, ref int index, char option ) {
-		if ( offset + 1 < argument.Length ) {
-			var value = argument[ (offset + 1).. ];
-			offset = argument.Length;
-			return value;
-		}
-		if ( ++index >= arguments.Count ) throw new DfUsageException( $"option requires an argument -- '{option}'" );
-		return arguments[ index ];
-	}
 	private static string ValidateField( string field ) => field switch {
 		"source" or "fstype" or "itotal" or "iused" or "iavail" or "ipcent" or
 		"size" or "used" or "avail" or "pcent" or "file" or "target" => field,

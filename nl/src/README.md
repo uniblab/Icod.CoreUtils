@@ -1,8 +1,8 @@
 # nl source
 
-The `Icod.Expressions` and `Icod.CommandFramework` assemblies both define types in
-`Icod.CommandFramework.RegularExpressions`. The `Expressions` assembly alias selects
-the GNU Basic provider and compiled pattern from `Icod.Expressions`. The command
+`Icod.Expressions` supplies the GNU Basic provider and compiled patterns.
+Both packages define `Icod.CommandFramework.Text.TextDecodingMode` and
+`InvalidEncodingPolicy`, so the project keeps the `Expressions` alias. The command
 keeps the `GnuExprCompatibility` preset and chooses C/POSIX or Unicode character
 classes according to the active locale. CommandFramework provides the option
 parser, diagnostics, I/O and text decoding.

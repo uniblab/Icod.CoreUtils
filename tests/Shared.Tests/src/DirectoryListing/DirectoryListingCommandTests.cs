@@ -7,6 +7,60 @@ using Xunit;
 
 /// <summary>Verifies the shared listing engine through its injectable command boundary.</summary>
 public sealed class DirectoryListingCommandTests {
+	/// <summary>Verifies that listing filters require an explicit period, including under -A.</summary>
+	[Theory]
+	[InlineData( "*.txt", ".hidden.txt" )]
+	[InlineData( ".*.txt", "visible.txt" )]
+	public async Task FiltersRespectLeadingPeriods( string pattern, string remaining ) {
+		var root = CreateTemporaryDirectory();
+		try {
+			await File.WriteAllTextAsync( System.IO.Path.Combine( root, ".hidden.txt" ), "" );
+			await File.WriteAllTextAsync( System.IO.Path.Combine( root, "visible.txt" ), "" );
+			var output = new StringWriter();
+			var error = new StringWriter();
+			var status = await DirectoryListingCommand.RunAsync(
+				DirectoryListingProfile.Ls,
+				"ls",
+				new[] { "-1A", "--ignore", pattern, root },
+				TextReader.Null,
+				output,
+				error,
+				presentationProvider: CreatePresentationProvider(),
+				environmentProvider: new FakeEnvironmentVariableProvider()
+			);
+			Assert.Equal( 0, status );
+			Assert.Equal( string.Empty, error.ToString() );
+			Assert.Equal( remaining, Assert.Single( ReadOutputLines( output ) ) );
+		} finally {
+			Directory.Delete( root, true );
+		}
+	}
+
+	/// <summary>Verifies that a wide watch and a one-cell name need five columns with the two-cell gutter.</summary>
+	[Fact]
+	public async Task CountsUnicodeWidthWhenFittingColumns() {
+		var root = CreateTemporaryDirectory();
+		try {
+			await File.WriteAllTextAsync( System.IO.Path.Combine( root, "a" ), "" );
+			await File.WriteAllTextAsync( System.IO.Path.Combine( root, "\u231A" ), "" );
+			var output = new StringWriter();
+			var status = await DirectoryListingCommand.RunAsync(
+				DirectoryListingProfile.Ls,
+				"ls",
+				new[] { "-C", "--quoting-style=literal", root },
+				TextReader.Null,
+				output,
+				TextWriter.Null,
+				presentationProvider: CreatePresentationProvider( 4 ),
+				environmentProvider: new FakeEnvironmentVariableProvider()
+			);
+			Assert.Equal( 0, status );
+			Assert.Collection( ReadOutputLines( output ), line => Assert.NotEmpty( line ), line => Assert.NotEmpty( line ) );
+		} finally {
+			Directory.Delete( root, true );
+		}
+	}
+
 	/// <summary>Verifies a redirected single-column listing uses one shared engine for files and directories.</summary>
 	[Fact]
 	public async Task ListsDirectoryContentsWithClassification() {

@@ -1,3 +1,4 @@
+using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.CoreUtils.Shared.FileSystem.Usage;
 
@@ -59,40 +60,69 @@ public sealed class DuUsageException : Exception {
 
 /// <summary>Parses the GNU <c>du</c> option vocabulary used by Batch 47.</summary>
 public static class DuOptionParser {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "null", '0', [ "null" ] ),
+			new OptionDefinition( "all", 'a', [ "all" ] ),
+			new OptionDefinition( "apparent-size", null, [ "apparent-size" ] ),
+			new OptionDefinition( "block-size", 'B', [ "block-size" ], OptionValueArity.Required ),
+			new OptionDefinition( "bytes", 'b', [ "bytes" ] ),
+			new OptionDefinition( "total", 'c', [ "total" ] ),
+			new OptionDefinition( "dereference-args", 'D', [ "dereference-args" ] ),
+			new OptionDefinition( "dereference-args-alias", 'H' ),
+			new OptionDefinition( "dereference", 'L', [ "dereference" ] ),
+			new OptionDefinition( "count-links", 'l', [ "count-links" ] ),
+			new OptionDefinition( "human-readable", 'h', [ "human-readable" ] ),
+			new OptionDefinition( "inodes", null, [ "inodes" ] ),
+			new OptionDefinition( "kibibytes", 'k' ),
+			new OptionDefinition( "mebibytes", 'm' ),
+			new OptionDefinition( "no-dereference", 'P', [ "no-dereference" ] ),
+			new OptionDefinition( "separate-dirs", 'S', [ "separate-dirs" ] ),
+			new OptionDefinition( "si", null, [ "si" ] ),
+			new OptionDefinition( "summarize", 's', [ "summarize" ] ),
+			new OptionDefinition( "one-file-system", 'x', [ "one-file-system" ] ),
+			new OptionDefinition( "max-depth", 'd', [ "max-depth" ], OptionValueArity.Required ),
+			new OptionDefinition( "threshold", 't', [ "threshold" ], OptionValueArity.Required ),
+			new OptionDefinition( "exclude", null, [ "exclude" ], OptionValueArity.Required ),
+			new OptionDefinition( "exclude-from", 'X', [ "exclude-from" ], OptionValueArity.Required ),
+			new OptionDefinition( "files0-from", null, [ "files0-from" ], OptionValueArity.Required ),
+			new OptionDefinition( "time", null, [ "time" ], OptionValueArity.Optional ),
+			new OptionDefinition( "time-style", null, [ "time-style" ], OptionValueArity.Required ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
+
 	/// <summary>Parses one invocation.</summary>
 	public static DuOptions Parse( IReadOnlyList<string> arguments ) {
 		ArgumentNullException.ThrowIfNull( arguments );
 		var options = new DuOptions();
-		var operandsOnly = false;
-		for ( var index = 0; index < arguments.Count; index++ ) {
-			var argument = arguments[ index ];
-			if ( operandsOnly || argument.Length < 2 || argument[ 0 ] != '-' || argument == "-" ) {
-				options.Paths.Add( argument );
-				continue;
-			}
-			if ( argument == "--" ) {
-				operandsOnly = true;
-				continue;
-			}
-			if ( argument.StartsWith( "--", StringComparison.Ordinal ) ) ParseLong( argument[ 2.. ], arguments, ref index, options );
-			else ParseShort( argument, arguments, ref index, options );
+		var parsed = Parser.Parse( arguments );
+		if ( !parsed.IsSuccess ) {
+			var diagnostic = OptionDiagnosticFormatter.Format( "du", parsed.Errors[ 0 ] );
+			throw new DuUsageException( diagnostic[ "du: ".Length.. ] );
 		}
+		foreach ( var option in parsed.Options ) {
+			ApplyOption( options, option );
+		}
+		options.Paths.AddRange( parsed.Operands );
 		if ( options.Summarize && options.All ) throw new DuUsageException( "cannot both summarize and show all entries" );
 		if ( options.Summarize && options.MaximumDepthSpecified && options.MaximumDepth is > 0 ) throw new DuUsageException( "summarize conflicts with --max-depth" );
 		return options;
 	}
 
-	private static void ParseLong( string argument, IReadOnlyList<string> arguments, ref int index, DuOptions options ) {
-		var separator = argument.IndexOf( '=' );
-		var name = separator >= 0 ? argument[ ..separator ] : argument;
-		var value = separator >= 0 ? argument[ (separator + 1).. ] : null;
+	private static void ApplyOption( DuOptions options, OptionOccurrence option ) {
+		var name = option.Definition.Key;
+		var value = option.Value;
 		switch ( name ) {
 			case "null": options.NullTerminate = true; return;
 			case "all": options.All = true; return;
 			case "apparent-size": options.ApparentSize = true; return;
-			case "block-size": options.SizePolicy = Blocks( ReadValue( name, value, arguments, ref index ) ); return;
+			case "block-size": options.SizePolicy = Blocks( value! ); return;
 			case "bytes": options.ApparentSize = true; options.SizePolicy = Blocks( 1 ); return;
 			case "total": options.Total = true; return;
+			case "dereference-args-alias":
 			case "dereference-args": options.SymbolicLinkMode = SymbolicLinkTraversalMode.RootsOnly; return;
 			case "dereference": options.SymbolicLinkMode = SymbolicLinkTraversalMode.Always; return;
 			case "count-links": options.CountLinks = true; return;
@@ -103,43 +133,17 @@ public static class DuOptionParser {
 			case "si": options.SizePolicy = new UsageSizePolicy( UsageSizeStyle.Si, 1 ); return;
 			case "summarize": options.Summarize = true; return;
 			case "one-file-system": options.OneFileSystem = true; return;
-			case "max-depth": options.MaximumDepth = Nonnegative( "max-depth", ReadValue( name, value, arguments, ref index ) ); options.MaximumDepthSpecified = true; return;
-			case "threshold": options.Threshold = SignedSize( ReadValue( name, value, arguments, ref index ) ); return;
-			case "exclude": options.ExcludePatterns.Add( ReadValue( name, value, arguments, ref index ) ); return;
-			case "exclude-from": ReadExcludeFile( ReadValue( name, value, arguments, ref index ), options ); return;
-			case "files0-from": options.Files0From = ReadValue( name, value, arguments, ref index ); return;
+			case "max-depth": options.MaximumDepth = Nonnegative( "max-depth", value! ); options.MaximumDepthSpecified = true; return;
+			case "threshold": options.Threshold = SignedSize( value! ); return;
+			case "exclude": options.ExcludePatterns.Add( value! ); return;
+			case "exclude-from": ReadExcludeFile( value!, options ); return;
+			case "files0-from": options.Files0From = value!; return;
 			case "time": options.ShowTime = true; if ( value is not null ) options.TimeField = ValidateTimeField( value ); return;
-			case "time-style": options.ShowTime = true; options.TimeStyle = ValidateTimeStyle( ReadValue( name, value, arguments, ref index ) ); return;
+			case "time-style": options.ShowTime = true; options.TimeStyle = ValidateTimeStyle( value! ); return;
 			case "help": options.ShowHelp = true; return;
 			case "version": options.ShowVersion = true; return;
-			default: throw new DuUsageException( $"unrecognized option '--{name}'" );
-		}
-	}
-
-	private static void ParseShort( string argument, IReadOnlyList<string> arguments, ref int index, DuOptions options ) {
-		for ( var offset = 1; offset < argument.Length; offset++ ) {
-			switch ( argument[ offset ] ) {
-				case '0': options.NullTerminate = true; break;
-				case 'a': options.All = true; break;
-				case 'b': options.ApparentSize = true; options.SizePolicy = Blocks( 1 ); break;
-				case 'c': options.Total = true; break;
-				case 'D': options.SymbolicLinkMode = SymbolicLinkTraversalMode.RootsOnly; break;
-				case 'h': options.SizePolicy = new UsageSizePolicy( UsageSizeStyle.HumanReadable, 1 ); break;
-				case 'H': options.SymbolicLinkMode = SymbolicLinkTraversalMode.RootsOnly; break;
-				case 'k': options.SizePolicy = Blocks( 1024 ); break;
-				case 'L': options.SymbolicLinkMode = SymbolicLinkTraversalMode.Always; break;
-				case 'l': options.CountLinks = true; break;
-				case 'm': options.SizePolicy = Blocks( 1024UL * 1024 ); break;
-				case 'P': options.SymbolicLinkMode = SymbolicLinkTraversalMode.Never; break;
-				case 'S': options.SeparateDirectories = true; break;
-				case 's': options.Summarize = true; break;
-				case 'x': options.OneFileSystem = true; break;
-				case 'B': options.SizePolicy = Blocks( ReadShortValue( argument, ref offset, arguments, ref index, 'B' ) ); break;
-				case 'd': options.MaximumDepth = Nonnegative( "max-depth", ReadShortValue( argument, ref offset, arguments, ref index, 'd' ) ); options.MaximumDepthSpecified = true; break;
-				case 't': options.Threshold = SignedSize( ReadShortValue( argument, ref offset, arguments, ref index, 't' ) ); break;
-				case 'X': ReadExcludeFile( ReadShortValue( argument, ref offset, arguments, ref index, 'X' ), options ); break;
-				default: throw new DuUsageException( $"invalid option -- '{argument[ offset ]}'" );
-			}
+			case "kibibytes": options.SizePolicy = Blocks( 1024 ); return;
+			case "mebibytes": options.SizePolicy = Blocks( 1024UL * 1024 ); return;
 		}
 	}
 
@@ -153,20 +157,6 @@ public static class DuOptionParser {
 		var magnitude = magnitudeText == "0" ? 0 : UsageSizePolicy.ParseBlockSize( magnitudeText );
 		if ( magnitude > long.MaxValue ) throw new DuUsageException( $"invalid threshold: '{text}'" );
 		return negative ? -(long)magnitude : (long)magnitude;
-	}
-	private static string ReadValue( string name, string? value, IReadOnlyList<string> arguments, ref int index ) {
-		if ( value is not null ) return value;
-		if ( ++index >= arguments.Count ) throw new DuUsageException( $"option '--{name}' requires an argument" );
-		return arguments[ index ];
-	}
-	private static string ReadShortValue( string argument, ref int offset, IReadOnlyList<string> arguments, ref int index, char option ) {
-		if ( offset + 1 < argument.Length ) {
-			var value = argument[ (offset + 1).. ];
-			offset = argument.Length;
-			return value;
-		}
-		if ( ++index >= arguments.Count ) throw new DuUsageException( $"option requires an argument -- '{option}'" );
-		return arguments[ index ];
 	}
 	private static void ReadExcludeFile( string path, DuOptions options ) {
 		try {

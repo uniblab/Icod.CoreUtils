@@ -7,6 +7,39 @@ using Xunit;
 
 /// <summary>Exercises GNU-compatible split command behavior.</summary>
 public sealed class CommandTests {
+	/// <summary>Verifies that buffer boundaries never rotate partial records or create an extra terminator.</summary>
+	[Theory]
+	[InlineData( "-l", "1" )]
+	[InlineData( "-n", "r/3" )]
+	public async Task KeepsLongEmptyAndUnterminatedRecords( string mode, string count ) {
+		using var directory = new TemporaryDirectory();
+		var prefix = directory.File( "piece" );
+		var first = Enumerable.Repeat( (byte)0xff, 131072 ).Append( (byte)0 ).ToArray();
+		var bytes = first.Concat( new byte[] { 0, 0x80 } ).ToArray();
+		using var input = new MemoryStream( bytes, writable: false );
+		var result = await RunAsync( [ mode, count, "-t", "\\0", "-", prefix ], input );
+
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Equal( first, await File.ReadAllBytesAsync( string.Concat( prefix, "aa" ) ) );
+		Assert.Equal( new byte[] { 0 }, await File.ReadAllBytesAsync( string.Concat( prefix, "ab" ) ) );
+		Assert.Equal( new byte[] { 0x80 }, await File.ReadAllBytesAsync( string.Concat( prefix, "ac" ) ) );
+		Assert.True( input.CanRead );
+	}
+
+	/// <summary>Short records following a long record cannot inherit stale spool bytes.</summary>
+	[Fact]
+	public async Task LineBytesResetsSpoolBetweenRecords() {
+		using var directory = new TemporaryDirectory();
+		var prefix = directory.File( "piece" );
+		using var input = new MemoryStream( "12345\nab\nc"u8.ToArray(), writable: false );
+		var result = await RunAsync( [ "-C", "4", "-", prefix ], input );
+
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Equal( "1234"u8.ToArray(), await File.ReadAllBytesAsync( string.Concat( prefix, "aa" ) ) );
+		Assert.Equal( "5\n"u8.ToArray(), await File.ReadAllBytesAsync( string.Concat( prefix, "ab" ) ) );
+		Assert.Equal( "ab\nc"u8.ToArray(), await File.ReadAllBytesAsync( string.Concat( prefix, "ac" ) ) );
+	}
+
 	/// <summary>Verifies line-mode output rotation and unterminated final records.</summary>
 	[Fact]
 	public async Task SplitsLinesAndRotatesOutputs() {

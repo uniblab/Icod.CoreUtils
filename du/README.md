@@ -91,7 +91,7 @@ Hard-link accounting, symbolic-link traversal, one-filesystem traversal, directo
     Read exclusion patterns from FILE.
 
 --exclude=PATTERN
-    Exclude matching paths.
+    Match entry names and paths relative to the traversal root. Patterns support *, ?, bracket ranges and ** for recursive matches. Wildcards can match a leading period. Case sensitivity follows the host pathname convention.
 
 --files0-from=F
     Read NUL-terminated input pathnames from F; `-` selects standard input.

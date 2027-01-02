@@ -9,6 +9,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using Icod.CommandFramework.CommandLine;
+using Icod.CommandFramework.Delimiters;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.IO;
 using Expressions::Icod.CommandFramework.RegularExpressions;
@@ -17,7 +18,7 @@ using Icod.CoreUtils.Shared.FileSystem.Traversal;
 /// <summary>Implements GNU-compatible byte-preserving reverse-record output.</summary>
 public static class Command {
 	private const string VersionText = "tac (Icod.CoreUtils) 1.0";
-	private const int BufferSize = 64 * 1024;
+	private const int BufferSize = StreamOperations.DefaultBufferSize;
 	private const int IndexRecordSize = sizeof( long ) * 2;
 	private const int RegexInitialWindowSize = 64 * 1024;
 
@@ -265,12 +266,10 @@ public static class Command {
 		ICompiledRegularExpression? expression,
 		CancellationToken cancellationToken
 	) {
-		Stream input;
-		var disposeInput = false;
-		if ( "-" == operand ) {
-			input = standardInput;
-		} else {
-			input = new FileStream(
+		// Reverse reads need random access. A pipe is copied once into a seekable spool.
+		await using var file = "-" == operand
+			? null
+			: new FileStream(
 				operand,
 				FileMode.Open,
 				FileAccess.Read,
@@ -278,47 +277,35 @@ public static class Command {
 				BufferSize,
 				FileOptions.Asynchronous | FileOptions.RandomAccess
 			);
-			disposeInput = true;
+		var input = file ?? standardInput;
+		await using var inputSpool = input.CanSeek ? null : TemporarySpool.Create();
+		if ( inputSpool is not null ) {
+			await StreamOperations.CopyAsync( input, inputSpool.Stream, BufferSize, cancellationToken ).ConfigureAwait( false );
+			await inputSpool.RewindAsync( cancellationToken ).ConfigureAwait( false );
+			input = inputSpool.Stream;
 		}
-		var openedInput = input;
-		TemporarySpool? inputSpool = null;
-		try {
-			if ( !input.CanSeek ) {
-				inputSpool = TemporarySpool.Create();
-				await input.CopyToAsync( inputSpool.Stream, BufferSize, cancellationToken ).ConfigureAwait( false );
-				await inputSpool.RewindAsync( cancellationToken ).ConfigureAwait( false );
-				input = inputSpool.Stream;
-			}
-			var start = input.Position;
-			await using var index = TemporarySpool.Create();
-			if ( null != expression ) {
-				await BuildRegexReverseIndexAsync(
-					input,
-					start,
-					index.Stream,
-					expression,
-					options.Before,
-					cancellationToken
-				).ConfigureAwait( false );
-				await WriteForwardAsync( input, index.Stream, output, cancellationToken ).ConfigureAwait( false );
-			} else {
-				await BuildFixedIndexAsync(
-					input,
-					start,
-					index.Stream,
-					separator!,
-					options.Before,
-					cancellationToken
-				).ConfigureAwait( false );
-				await WriteReverseAsync( input, index.Stream, output, cancellationToken ).ConfigureAwait( false );
-			}
-		} finally {
-			if ( null != inputSpool ) {
-				await inputSpool.DisposeAsync().ConfigureAwait( false );
-			}
-			if ( disposeInput ) {
-				await openedInput.DisposeAsync().ConfigureAwait( false );
-			}
+		var start = input.Position;
+		await using var index = TemporarySpool.Create();
+		if ( null != expression ) {
+			await BuildRegexReverseIndexAsync(
+				input,
+				start,
+				index.Stream,
+				expression,
+				options.Before,
+				cancellationToken
+			).ConfigureAwait( false );
+			await WriteIndexAsync( input, index.Stream, output, reverse: false, cancellationToken ).ConfigureAwait( false );
+		} else {
+			await BuildFixedIndexAsync(
+				input,
+				start,
+				index.Stream,
+				separator!,
+				options.Before,
+				cancellationToken
+			).ConfigureAwait( false );
+			await WriteIndexAsync( input, index.Stream, output, reverse: true, cancellationToken ).ConfigureAwait( false );
 		}
 	}
 
@@ -331,9 +318,8 @@ public static class Command {
 		CancellationToken cancellationToken
 	) {
 		input.Position = start;
-		var failure = BuildFailureTable( separator );
+		var matcher = new ByteSequenceMatcher( new ByteDelimiter( separator ) );
 		var buffer = new byte[BufferSize];
-		var matched = 0;
 		long absolute = start;
 		long recordStart = start;
 		while ( true ) {
@@ -342,14 +328,7 @@ public static class Command {
 				break;
 			}
 			for ( var indexInBuffer = 0; indexInBuffer < read; indexInBuffer++, absolute++ ) {
-				var value = buffer[indexInBuffer];
-				while ( 0 < matched && separator[matched] != value ) {
-					matched = failure[matched - 1];
-				}
-				if ( separator[matched] == value ) {
-					matched++;
-				}
-				if ( matched == separator.Length ) {
+				if ( matcher.Advance( buffer[indexInBuffer] ) ) {
 					var separatorEnd = absolute + 1;
 					var separatorStart = separatorEnd - separator.Length;
 					if ( before ) {
@@ -359,7 +338,8 @@ public static class Command {
 						await WriteIndexRecordAsync( index, recordStart, separatorEnd - recordStart, cancellationToken ).ConfigureAwait( false );
 						recordStart = separatorEnd;
 					}
-					matched = 0;
+					// A completed separator belongs to one record, even for self-overlapping patterns.
+					matcher.Reset();
 				}
 			}
 		}
@@ -444,7 +424,7 @@ public static class Command {
 			}
 			var buffer = new byte[(int)windowLength];
 			input.Position = windowStart;
-			await ReadExactlyAsync( input, buffer, cancellationToken ).ConfigureAwait( false );
+			await input.ReadExactlyAsync( buffer, cancellationToken ).ConfigureAwait( false );
 			var match = FindLastRegexMatch(
 				buffer,
 				windowStart,
@@ -517,7 +497,7 @@ public static class Command {
 		var probeLength = checked( (int)( probeEnd - probeStart ) );
 		var probe = new byte[probeLength];
 		input.Position = probeStart;
-		await ReadExactlyAsync( input, probe, cancellationToken ).ConfigureAwait( false );
+		await input.ReadExactlyAsync( probe, cancellationToken ).ConfigureAwait( false );
 		var target = checked( (int)( tentativeStart - probeStart ) );
 		if ( !IsUtf8ContinuationByte( probe[target] ) ) {
 			return tentativeStart;
@@ -551,49 +531,26 @@ public static class Command {
 
 	private static bool IsUtf8ContinuationByte( byte value ) => 0x80 == ( value & 0xC0 );
 
-	private static async Task WriteForwardAsync(
+	private static async Task WriteIndexAsync(
 		Stream input,
 		Stream index,
 		ByteOutputStream output,
-		CancellationToken cancellationToken
-	) {
-		index.Position = 0;
-		var recordBuffer = new byte[IndexRecordSize];
-		var copyBuffer = new byte[BufferSize];
-		while ( true ) {
-			var count = await index.ReadAsync( recordBuffer.AsMemory(), cancellationToken ).ConfigureAwait( false );
-			if ( 0 == count ) {
-				break;
-			}
-			if ( IndexRecordSize != count ) {
-				await ReadExactlyAsync(
-					index,
-					recordBuffer.AsMemory( count ),
-					cancellationToken
-				).ConfigureAwait( false );
-			}
-			var recordStart = BinaryPrimitives.ReadInt64LittleEndian( recordBuffer.AsSpan( 0, sizeof( long ) ) );
-			var recordLength = BinaryPrimitives.ReadInt64LittleEndian( recordBuffer.AsSpan( sizeof( long ), sizeof( long ) ) );
-			input.Position = recordStart;
-			await CopyExactlyAsync( input, output, recordLength, copyBuffer, cancellationToken ).ConfigureAwait( false );
-		}
-	}
-
-	private static async Task WriteReverseAsync(
-		Stream input,
-		Stream index,
-		ByteOutputStream output,
+		bool reverse,
 		CancellationToken cancellationToken
 	) {
 		var recordBuffer = new byte[IndexRecordSize];
-		var copyBuffer = new byte[BufferSize];
-		for ( var position = index.Length - IndexRecordSize; 0 <= position; position -= IndexRecordSize ) {
-			index.Position = position;
-			await ReadExactlyAsync( index, recordBuffer, cancellationToken ).ConfigureAwait( false );
+		var length = index.Length;
+		for ( long offset = 0; offset < length; offset += IndexRecordSize ) {
+			index.Position = reverse ? length - IndexRecordSize - offset : offset;
+			await index.ReadExactlyAsync( recordBuffer, cancellationToken ).ConfigureAwait( false );
 			var recordStart = BinaryPrimitives.ReadInt64LittleEndian( recordBuffer.AsSpan( 0, sizeof( long ) ) );
 			var recordLength = BinaryPrimitives.ReadInt64LittleEndian( recordBuffer.AsSpan( sizeof( long ), sizeof( long ) ) );
-			input.Position = recordStart;
-			await CopyExactlyAsync( input, output, recordLength, copyBuffer, cancellationToken ).ConfigureAwait( false );
+			var copied = await StreamOperations.CopyRangeAsync(
+				input, output, recordStart, recordLength, BufferSize, cancellationToken
+			).ConfigureAwait( false );
+			if ( copied != recordLength ) {
+				throw new EndOfStreamException();
+			}
 		}
 	}
 
@@ -618,61 +575,6 @@ public static class Command {
 		return 0 < length
 			? WriteIndexRecordAsync( index, start, length, cancellationToken )
 			: Task.CompletedTask;
-	}
-
-	private static int[] BuildFailureTable( ReadOnlySpan<byte> pattern ) {
-		var table = new int[pattern.Length];
-		var matched = 0;
-		for ( var index = 1; index < pattern.Length; index++ ) {
-			while ( 0 < matched && pattern[index] != pattern[matched] ) {
-				matched = table[matched - 1];
-			}
-			if ( pattern[index] == pattern[matched] ) {
-				matched++;
-			}
-			table[index] = matched;
-		}
-		return table;
-	}
-
-	private static async Task ReadExactlyAsync(
-		Stream input,
-		Memory<byte> buffer,
-		CancellationToken cancellationToken
-	) {
-		var total = 0;
-		while ( total < buffer.Length ) {
-			var count = await input.ReadAsync( buffer[total..], cancellationToken ).ConfigureAwait( false );
-			if ( 0 == count ) {
-				throw new EndOfStreamException();
-			}
-			total += count;
-		}
-	}
-
-	private static Task ReadExactlyAsync(
-		Stream input,
-		byte[] buffer,
-		CancellationToken cancellationToken
-	) => ReadExactlyAsync( input, buffer.AsMemory(), cancellationToken );
-
-	private static async Task CopyExactlyAsync(
-		Stream input,
-		ByteOutputStream output,
-		long count,
-		byte[] buffer,
-		CancellationToken cancellationToken
-	) {
-		var remaining = count;
-		while ( 0 < remaining ) {
-			var wanted = (int)Math.Min( buffer.Length, remaining );
-			var read = await input.ReadAsync( buffer.AsMemory( 0, wanted ), cancellationToken ).ConfigureAwait( false );
-			if ( 0 == read ) {
-				throw new EndOfStreamException();
-			}
-			await output.WriteAsync( buffer.AsMemory( 0, read ), cancellationToken ).ConfigureAwait( false );
-			remaining -= read;
-		}
 	}
 
 	private static async Task WriteHelpAsync( CommandContext context ) {

@@ -56,6 +56,32 @@ public sealed class DiskUsageCalculatorTests {
 		}
 	}
 
+	/// <summary>Checks relative paths, bracket ranges and hidden names in the same traversal.</summary>
+	[Fact]
+	public async Task ExcludesMatchingRelativePathsAndHiddenNames() {
+		using var workspace = Icod.CommandFramework.Temporary.TemporaryWorkspace.Create();
+		var root = workspace.RootPath;
+		var nested = Directory.CreateDirectory( System.IO.Path.Combine( root, "sub" ) );
+		try {
+			await File.WriteAllBytesAsync( System.IO.Path.Combine( root, "item1" ), new byte[ 3 ] );
+			await File.WriteAllBytesAsync( System.IO.Path.Combine( nested.FullName, "item1" ), new byte[ 5 ] );
+			await File.WriteAllBytesAsync( System.IO.Path.Combine( nested.FullName, ".skip" ), new byte[ 7 ] );
+			var calculator = new DiskUsageCalculator(
+				SystemFileSystemMetadataProvider.Instance,
+				SystemReadOnlyFileSystemProvider.Instance
+			);
+			var calculation = await calculator.CalculateAsync(
+				root,
+				new DiskUsageCalculationOptions { ApparentSize = true, ExcludePatterns = [ "sub/item[1-3]", "*.skip" ] }
+			);
+			Assert.Empty( calculation.Diagnostics );
+			Assert.Equal( 3UL, Assert.Single( calculation.Entries, entry => entry.Depth == 0 ).Value );
+		} finally {
+			nested.Delete( recursive: true );
+			File.Delete( System.IO.Path.Combine( root, "item1" ) );
+		}
+	}
+
 	/// <summary>Verifies exclusions suppress matching descendants and preserve a root result.</summary>
 	[Fact]
 	public async Task AppliesExclusionPatterns() {

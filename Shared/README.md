@@ -4,8 +4,8 @@
 
 ## External foundation dependencies
 
-- `Icod.CommandFramework` 2.2.1 owns neutral command infrastructure, general text/time mechanism, process and terminal mechanism, filesystem traversal and metadata, inode-pool observation, current-process creation-mask observation, and host file-clone/reflink mechanism.
-- `Icod.Expressions` 1.0.1 provides the regular-expression engine. Shared uses the `Expressions` assembly alias to disambiguate types also present in `Icod.CommandFramework` 2.2.1.
+- `Icod.CommandFramework` 3.0.0 supplies option parsing, diagnostics, record and stream I/O, temporary workspaces, pathname matching, Unicode display widths, filesystem operations, identity lookup and SELinux file contexts.
+- `Icod.Expressions` 1.0.1 supplies the regular-expression engine. Both packages define `TextDecodingMode` and `InvalidEncodingPolicy` in `Icod.CommandFramework.Text`. The `Expressions` assembly alias keeps their type identities distinct.
 - `Icod.Path` 1.1.0 owns canonical and platform-aware pathname behavior used by the suite.
 - `Icod.Terminal` 0.3.0 provides the terminal foundation consumed by shared command infrastructure.
 

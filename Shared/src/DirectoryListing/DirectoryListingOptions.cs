@@ -22,6 +22,7 @@
 namespace Icod.CoreUtils.Shared.DirectoryListing;
 
 using System.Globalization;
+using Icod.CommandFramework.CommandLine;
 using Icod.CoreUtils.Shared.Presentation;
 
 /// <summary>Identifies one executable profile hosted by the shared directory-listing engine.</summary>
@@ -214,6 +215,69 @@ public sealed class DirectoryListingUsageException : Exception {
 
 /// <summary>Parses the shared GNU directory-listing option vocabulary.</summary>
 public static class DirectoryListingOptionParser {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] ),
+			new OptionDefinition( "all", 'a', [ "all" ] ),
+			new OptionDefinition( "almost-all", 'A', [ "almost-all" ] ),
+			new OptionDefinition( "ignore-backups", 'B', [ "ignore-backups" ] ),
+			new OptionDefinition( "directory", 'd', [ "directory" ] ),
+			new OptionDefinition( "recursive", 'R', [ "recursive" ] ),
+			new OptionDefinition( "reverse", 'r', [ "reverse" ] ),
+			new OptionDefinition( "human-readable", 'h', [ "human-readable" ] ),
+			new OptionDefinition( "si", null, [ "si" ] ),
+			new OptionDefinition( "inode", 'i', [ "inode" ] ),
+			new OptionDefinition( "size", 's', [ "size" ] ),
+			new OptionDefinition( "numeric-uid-gid", 'n', [ "numeric-uid-gid" ] ),
+			new OptionDefinition( "no-group", 'o', [ "no-group" ] ),
+			new OptionDefinition( "author", null, [ "author" ] ),
+			new OptionDefinition( "group-directories-first", null, [ "group-directories-first" ] ),
+			new OptionDefinition( "dereference", 'L', [ "dereference" ] ),
+			new OptionDefinition( "dereference-command-line", 'H', [ "dereference-command-line" ] ),
+			new OptionDefinition( "dereference-command-line-symlink-to-dir", null, [ "dereference-command-line-symlink-to-dir" ] ),
+			new OptionDefinition( "no-dereference", 'P', [ "no-dereference" ] ),
+			new OptionDefinition( "full-time", null, [ "full-time" ] ),
+			new OptionDefinition( "classify", 'F', [ "classify" ] ),
+			new OptionDefinition( "file-type", null, [ "file-type" ] ),
+			new OptionDefinition( "escape", 'b', [ "escape" ] ),
+			new OptionDefinition( "hide-control-chars", 'q', [ "hide-control-chars" ] ),
+			new OptionDefinition( "show-control-chars", null, [ "show-control-chars" ] ),
+			new OptionDefinition( "quote-name", 'Q', [ "quote-name" ] ),
+			new OptionDefinition( "literal", 'N', [ "literal" ] ),
+			new OptionDefinition( "color", null, [ "color" ], OptionValueArity.Optional ),
+			new OptionDefinition( "format", null, [ "format" ], OptionValueArity.Required ),
+			new OptionDefinition( "sort", null, [ "sort" ], OptionValueArity.Required ),
+			new OptionDefinition( "time", null, [ "time" ], OptionValueArity.Required ),
+			new OptionDefinition( "time-style", null, [ "time-style" ], OptionValueArity.Required ),
+			new OptionDefinition( "quoting-style", null, [ "quoting-style" ], OptionValueArity.Required ),
+			new OptionDefinition( "indicator-style", null, [ "indicator-style" ], OptionValueArity.Required ),
+			new OptionDefinition( "hide", null, [ "hide" ], OptionValueArity.Required ),
+			new OptionDefinition( "ignore", 'I', [ "ignore" ], OptionValueArity.Required ),
+			new OptionDefinition( "width", 'w', [ "width" ], OptionValueArity.Required ),
+			new OptionDefinition( "tabsize", 'T', [ "tabsize" ], OptionValueArity.Required ),
+			new OptionDefinition( "block-size", null, [ "block-size" ], OptionValueArity.Required ),
+			new OptionDefinition( "long", 'l' ),
+			new OptionDefinition( "without-owner", 'g' ),
+			new OptionDefinition( "without-group", 'G' ),
+			new OptionDefinition( "sort-size", 'S' ),
+			new OptionDefinition( "sort-time", 't' ),
+			new OptionDefinition( "sort-extension", 'X' ),
+			new OptionDefinition( "sort-version", 'v' ),
+			new OptionDefinition( "unsorted", 'U' ),
+			new OptionDefinition( "unsorted-all", 'f' ),
+			new OptionDefinition( "one-per-line", '1' ),
+			new OptionDefinition( "columns", 'C' ),
+			new OptionDefinition( "across", 'x' ),
+			new OptionDefinition( "commas", 'm' ),
+			new OptionDefinition( "slash", 'p' ),
+			new OptionDefinition( "change", 'c' ),
+			new OptionDefinition( "access", 'u' ),
+			new OptionDefinition( "kibibytes", 'k' )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
+
 	/// <summary>Parses one invocation.</summary>
 	/// <param name="profile">The executable profile.</param>
 	/// <param name="arguments">Command-line arguments.</param>
@@ -226,22 +290,16 @@ public static class DirectoryListingOptionParser {
 	) {
 		ArgumentNullException.ThrowIfNull( arguments );
 		var options = DirectoryListingOptions.CreateDefaults( profile, presentation );
-		var operandsOnly = false;
-		for ( var index = 0; index < arguments.Count; index++ ) {
-			var argument = arguments[ index ];
-			if ( operandsOnly || ( argument.Length < 2 ) || ( '-' != argument[ 0 ] ) ) {
-				options.Operands.Add( argument );
-				continue;
-			}
-			if ( "--" == argument ) {
-				operandsOnly = true;
-				continue;
-			}
-			if ( argument.StartsWith( "--", StringComparison.Ordinal ) ) {
-				ParseLongOption( argument[ 2.. ], arguments, ref index, options );
-				continue;
-			}
-			ParseShortOptions( argument, arguments, ref index, options );
+		var parsed = Parser.Parse( arguments );
+		if ( !parsed.IsSuccess ) {
+			var diagnostic = OptionDiagnosticFormatter.Format( "ls", parsed.Errors[ 0 ] );
+			throw new DirectoryListingUsageException( diagnostic[ "ls: ".Length.. ] );
+		}
+		foreach ( var option in parsed.Options ) {
+			ApplyOption( options, option );
+		}
+		foreach ( var operand in parsed.Operands ) {
+			options.Operands.Add( operand );
 		}
 		if ( 0 == options.Operands.Count ) {
 			options.Operands.Add( "." );
@@ -249,15 +307,9 @@ public static class DirectoryListingOptionParser {
 		return options;
 	}
 
-	private static void ParseLongOption(
-		string argument,
-		IReadOnlyList<string> arguments,
-		ref int argumentIndex,
-		DirectoryListingOptions options
-	) {
-		var separator = argument.IndexOf( '=' );
-		var name = 0 <= separator ? argument[ ..separator ] : argument;
-		var value = 0 <= separator ? argument[ ( separator + 1 ).. ] : null;
+	private static void ApplyOption( DirectoryListingOptions options, OptionOccurrence option ) {
+		var name = option.Definition.Key;
+		var value = option.Value;
 		switch ( name ) {
 			case "help": options.ShowHelp = true; return;
 			case "version": options.ShowVersion = true; return;
@@ -288,120 +340,42 @@ public static class DirectoryListingOptionParser {
 			case "quote-name": options.QuotingStyle = FileNameQuotingStyle.C; options.ControlCharacters = null; return;
 			case "literal": options.QuotingStyle = FileNameQuotingStyle.Literal; options.ControlCharacters = ControlCharacterPresentation.Preserve; return;
 			case "color": options.ColorMode = ParseColorMode( value ?? "always" ); return;
-			case "format": options.Format = ParseFormat( ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "sort": options.Sort = ParseSort( ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "time": options.TimeField = ParseTimeField( ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "time-style": options.TimeStyle = ValidateTimeStyle( ReadLongValue( name, value, arguments, ref argumentIndex ) ); options.TimeStyleSpecified = true; return;
+			case "format": options.Format = ParseFormat( value! ); return;
+			case "sort": options.Sort = ParseSort( value! ); return;
+			case "time": options.TimeField = ParseTimeField( value! ); return;
+			case "time-style": options.TimeStyle = ValidateTimeStyle( value! ); options.TimeStyleSpecified = true; return;
 			case "quoting-style":
-				var quotingStyle = ReadLongValue( name, value, arguments, ref argumentIndex );
+				var quotingStyle = value!;
 				if ( !FileNamePresentationPolicy.TryParseQuotingStyle( quotingStyle, out var style ) ) {
 					throw new DirectoryListingUsageException( $"invalid argument '{quotingStyle}' for '--quoting-style'" );
 				}
 				options.QuotingStyle = style;
 				options.ControlCharacters = null;
 				return;
-			case "indicator-style": options.IndicatorStyle = ParseIndicatorStyle( ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "hide": options.HidePatterns.Add( ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "ignore": options.IgnorePatterns.Add( ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "width": options.Width = ParsePositiveInt( name, ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "tabsize": options.TabSize = ParseNonnegativeInt( name, ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			case "block-size": options.BlockSize = ParseBlockSize( ReadLongValue( name, value, arguments, ref argumentIndex ) ); return;
-			default: throw new DirectoryListingUsageException( $"unrecognized option '--{name}'" );
+			case "indicator-style": options.IndicatorStyle = ParseIndicatorStyle( value! ); return;
+			case "hide": options.HidePatterns.Add( value! ); return;
+			case "ignore": options.IgnorePatterns.Add( value! ); return;
+			case "width": options.Width = ParsePositiveInt( name, value! ); return;
+			case "tabsize": options.TabSize = ParseNonnegativeInt( name, value! ); return;
+			case "block-size": options.BlockSize = ParseBlockSize( value! ); return;
+			case "long": options.Format = DirectoryListingFormat.Long; return;
+			case "without-owner": options.Format = DirectoryListingFormat.Long; options.SuppressOwner = true; return;
+			case "without-group": options.SuppressGroup = true; return;
+			case "sort-size": options.Sort = DirectoryListingSort.Size; return;
+			case "sort-time": options.Sort = DirectoryListingSort.Time; return;
+			case "sort-extension": options.Sort = DirectoryListingSort.Extension; return;
+			case "sort-version": options.Sort = DirectoryListingSort.Version; return;
+			case "unsorted": options.Sort = DirectoryListingSort.None; return;
+			case "unsorted-all": options.Sort = DirectoryListingSort.None; options.ShowAll = true; return;
+			case "one-per-line": options.Format = DirectoryListingFormat.SingleColumn; return;
+			case "columns": options.Format = DirectoryListingFormat.Columns; return;
+			case "across": options.Format = DirectoryListingFormat.HorizontalColumns; return;
+			case "commas": options.Format = DirectoryListingFormat.Commas; return;
+			case "slash": options.IndicatorStyle = DirectoryListingIndicatorStyle.Slash; return;
+			case "change": options.TimeField = DirectoryListingTimeField.Change; return;
+			case "access": options.TimeField = DirectoryListingTimeField.Access; return;
+			case "kibibytes": options.BlockSize = 1024; options.ShowBlocks = true; return;
 		}
-	}
-
-	private static void ParseShortOptions(
-		string argument,
-		IReadOnlyList<string> arguments,
-		ref int argumentIndex,
-		DirectoryListingOptions options
-	) {
-		for ( var offset = 1; offset < argument.Length; offset++ ) {
-			var option = argument[ offset ];
-			switch ( option ) {
-				case 'a': options.ShowAll = true; break;
-				case 'A': options.AlmostAll = true; break;
-				case 'B': options.IgnoreBackups = true; break;
-				case 'd': options.ListDirectoriesThemselves = true; break;
-				case 'R': options.Recursive = true; break;
-				case 'r': options.Reverse = true; break;
-				case 'l': options.Format = DirectoryListingFormat.Long; break;
-				case 'g': options.Format = DirectoryListingFormat.Long; options.SuppressOwner = true; break;
-				case 'G': options.SuppressGroup = true; break;
-				case 'o': options.Format = DirectoryListingFormat.Long; options.SuppressGroup = true; break;
-				case 'n': options.Format = DirectoryListingFormat.Long; options.NumericIds = true; break;
-				case 'h': options.HumanReadable = true; options.SiUnits = false; break;
-				case 'i': options.ShowInode = true; break;
-				case 's': options.ShowBlocks = true; break;
-				case 'S': options.Sort = DirectoryListingSort.Size; break;
-				case 't': options.Sort = DirectoryListingSort.Time; break;
-				case 'X': options.Sort = DirectoryListingSort.Extension; break;
-				case 'v': options.Sort = DirectoryListingSort.Version; break;
-				case 'U': options.Sort = DirectoryListingSort.None; break;
-				case 'f': options.Sort = DirectoryListingSort.None; options.ShowAll = true; break;
-				case '1': options.Format = DirectoryListingFormat.SingleColumn; break;
-				case 'C': options.Format = DirectoryListingFormat.Columns; break;
-				case 'x': options.Format = DirectoryListingFormat.HorizontalColumns; break;
-				case 'm': options.Format = DirectoryListingFormat.Commas; break;
-				case 'F': options.IndicatorStyle = DirectoryListingIndicatorStyle.Classify; break;
-				case 'p': options.IndicatorStyle = DirectoryListingIndicatorStyle.Slash; break;
-				case 'b': options.QuotingStyle = FileNameQuotingStyle.Escape; options.ControlCharacters = ControlCharacterPresentation.Escape; break;
-				case 'q': options.ControlCharacters = ControlCharacterPresentation.ReplaceWithQuestionMark; break;
-				case 'Q': options.QuotingStyle = FileNameQuotingStyle.C; options.ControlCharacters = null; break;
-				case 'N': options.QuotingStyle = FileNameQuotingStyle.Literal; options.ControlCharacters = ControlCharacterPresentation.Preserve; break;
-				case 'H': options.DereferenceMode = DirectoryListingDereferenceMode.CommandLine; break;
-				case 'L': options.DereferenceMode = DirectoryListingDereferenceMode.Always; break;
-				case 'P': options.DereferenceMode = DirectoryListingDereferenceMode.Never; break;
-				case 'c': options.TimeField = DirectoryListingTimeField.Change; break;
-				case 'u': options.TimeField = DirectoryListingTimeField.Access; break;
-				case 'k': options.BlockSize = 1024; options.ShowBlocks = true; break;
-				case 'I':
-					options.IgnorePatterns.Add( ReadShortValue( argument, ref offset, arguments, ref argumentIndex, option ) );
-					break;
-				case 'w':
-					options.Width = ParsePositiveInt( "width", ReadShortValue( argument, ref offset, arguments, ref argumentIndex, option ) );
-					break;
-				case 'T':
-					options.TabSize = ParseNonnegativeInt( "tabsize", ReadShortValue( argument, ref offset, arguments, ref argumentIndex, option ) );
-					break;
-				default: throw new DirectoryListingUsageException( $"invalid option -- '{option}'" );
-			}
-		}
-	}
-
-	private static string ReadShortValue(
-		string argument,
-		ref int offset,
-		IReadOnlyList<string> arguments,
-		ref int argumentIndex,
-		char option
-	) {
-		if ( offset + 1 < argument.Length ) {
-			var value = argument[ ( offset + 1 ).. ];
-			offset = argument.Length;
-			return value;
-		}
-		if ( argumentIndex + 1 >= arguments.Count ) {
-			throw new DirectoryListingUsageException( $"option requires an argument -- '{option}'" );
-		}
-		argumentIndex++;
-		return arguments[ argumentIndex ];
-	}
-
-	private static string ReadLongValue(
-		string option,
-		string? inlineValue,
-		IReadOnlyList<string> arguments,
-		ref int argumentIndex
-	) {
-		if ( inlineValue is not null ) {
-			return inlineValue;
-		}
-		if ( argumentIndex + 1 >= arguments.Count ) {
-			throw new DirectoryListingUsageException( $"option '--{option}' requires an argument" );
-		}
-		argumentIndex++;
-		return arguments[ argumentIndex ];
 	}
 
 	private static TerminalColorMode ParseColorMode( string value ) => value.ToLowerInvariant() switch {

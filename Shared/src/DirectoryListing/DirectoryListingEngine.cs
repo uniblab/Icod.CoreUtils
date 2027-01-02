@@ -25,6 +25,8 @@ namespace Icod.CoreUtils.Shared.DirectoryListing;
 using System.Globalization;
 using System.Text;
 using Icod.CommandFramework.FileSystem.Metadata;
+using Icod.CommandFramework.FileSystem.Traversal;
+using Icod.CommandFramework.Text;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 using Icod.CoreUtils.Shared.Presentation;
 
@@ -171,6 +173,8 @@ internal sealed class DirectoryListingEngine {
 	private readonly TextWriter error;
 	private readonly FileNamePresentationPolicy quotingPolicy;
 	private readonly LsColors colors;
+	private readonly PathnamePattern[] hidePatterns;
+	private readonly PathnamePattern[] ignorePatterns;
 	private readonly bool useColor;
 	private readonly int outputWidth;
 	private readonly HashSet<string> activeDirectories = new( StringComparer.Ordinal );
@@ -205,6 +209,8 @@ internal sealed class DirectoryListingEngine {
 		this.error = error;
 		this.quotingPolicy = quotingPolicy;
 		this.colors = colors;
+		this.hidePatterns = options.HidePatterns.Select( static pattern => GlobMatcher.Parse( pattern, filter: true ) ).ToArray();
+		this.ignorePatterns = options.IgnorePatterns.Select( static pattern => GlobMatcher.Parse( pattern, filter: true ) ).ToArray();
 		this.useColor = useColor;
 		this.outputWidth = Math.Max( 1, outputWidth );
 	}
@@ -364,21 +370,14 @@ internal sealed class DirectoryListingEngine {
 				}
 			} catch ( IOException ) {
 			}
-			if ( this.options.HidePatterns.Any( pattern => MatchesListingPattern( name, pattern ) ) ) {
+			if ( this.hidePatterns.Any( pattern => pattern.IsMatch( name ) ) ) {
 				return true;
 			}
 		}
 		if ( this.options.IgnoreBackups && name.EndsWith( '~' ) ) {
 			return true;
 		}
-		return this.options.IgnorePatterns.Any( pattern => MatchesListingPattern( name, pattern ) );
-	}
-
-	private static bool MatchesListingPattern( string name, string pattern ) {
-		if ( name.StartsWith( ".", StringComparison.Ordinal ) && !pattern.StartsWith( ".", StringComparison.Ordinal ) ) {
-			return false;
-		}
-		return GlobMatcher.IsMatch( name, pattern );
+		return this.ignorePatterns.Any( pattern => pattern.IsMatch( name ) );
 	}
 
 	private async Task<ListingEntry?> TryObserveAsync(
@@ -985,26 +984,8 @@ internal static class DisplayWidth {
 				width += 0 == tabSize ? 0 : tabSize - ( width % tabSize );
 				continue;
 			}
-			var category = Rune.GetUnicodeCategory( rune );
-			if ( category is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format or UnicodeCategory.Control ) {
-				continue;
-			}
-			width += IsWide( rune.Value ) ? 2 : 1;
+			width += Math.Max( 0, UnicodeDisplayWidthProvider.Instance.GetWidth( rune ) );
 		}
 		return width;
-	}
-
-	private static bool IsWide( int value ) {
-		return value is >= 0x1100 and <= 0x115f
-			or >= 0x2329 and <= 0x232a
-			or >= 0x2e80 and <= 0xa4cf
-			or >= 0xac00 and <= 0xd7a3
-			or >= 0xf900 and <= 0xfaff
-			or >= 0xfe10 and <= 0xfe19
-			or >= 0xfe30 and <= 0xfe6f
-			or >= 0xff00 and <= 0xff60
-			or >= 0xffe0 and <= 0xffe6
-			or >= 0x1f300 and <= 0x1faff
-			or >= 0x20000 and <= 0x3fffd;
 	}
 }

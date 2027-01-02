@@ -10,14 +10,15 @@ using System.Globalization;
 using System.Text;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
-using Icod.CommandFramework.FileSystem.Traversal;
+using Icod.CommandFramework.FileSystem.RecursiveMutation;
 using Icod.CommandFramework.IO;
+using Icod.CoreUtils.Shared.FileSystem;
 using Expressions::Icod.CommandFramework.RegularExpressions;
 
 /// <summary>Implements GNU-compatible pattern-directed byte-preserving file splitting.</summary>
 public static class Command {
 	private const string VersionText = "csplit (Icod.CoreUtils) 1.0";
-	private const int BufferSize = 64 * 1024;
+	private const int BufferSize = StreamOperations.DefaultBufferSize;
 	private const int IndexRecordSize = sizeof( long ) * 2;
 
 
@@ -129,7 +130,7 @@ public static class Command {
 			var position = checked( ( lineNumber - 1 ) * IndexRecordSize );
 			this.index.Stream.Seek( position, SeekOrigin.Begin );
 			var buffer = new byte[IndexRecordSize];
-			await ReadExactlyAsync( this.index.Stream, buffer, cancellationToken ).ConfigureAwait( false );
+			await this.index.Stream.ReadExactlyAsync( buffer, cancellationToken ).ConfigureAwait( false );
 			return new LineExtent(
 				BinaryPrimitives.ReadInt64LittleEndian( buffer.AsSpan( 0, sizeof( long ) ) ),
 				BinaryPrimitives.ReadInt64LittleEndian( buffer.AsSpan( sizeof( long ), sizeof( long ) ) )
@@ -146,7 +147,7 @@ public static class Command {
 			}
 			var buffer = new byte[checked( (int)extent.Length )];
 			this.data.Stream.Seek( extent.Offset, SeekOrigin.Begin );
-			await ReadExactlyAsync( this.data.Stream, buffer, cancellationToken ).ConfigureAwait( false );
+			await this.data.Stream.ReadExactlyAsync( buffer, cancellationToken ).ConfigureAwait( false );
 			if ( 0 < buffer.Length && (byte)'\n' == buffer[^1] ) {
 				Array.Resize( ref buffer, buffer.Length - 1 );
 			}
@@ -170,26 +171,14 @@ public static class Command {
 			var end = lastLine == this.LineCount + 1
 				? this.DataLength
 				: ( await this.GetExtentAsync( lastLine, cancellationToken ).ConfigureAwait( false ) ).Offset;
-			var remaining = checked( end - start );
-			this.data.Stream.Seek( start, SeekOrigin.Begin );
-			var buffer = new byte[BufferSize];
-			while ( 0 < remaining ) {
-				cancellationToken.ThrowIfCancellationRequested();
-				var wanted = (int)Math.Min( buffer.Length, remaining );
-				var read = await this.data.Stream.ReadAsync(
-					buffer.AsMemory( 0, wanted ),
-					cancellationToken
-				).ConfigureAwait( false );
-				if ( 0 == read ) {
-					throw new EndOfStreamException( "unexpected end of temporary input spool" );
-				}
-				await destination.WriteAsync(
-					buffer.AsMemory( 0, read ),
-					cancellationToken
-				).ConfigureAwait( false );
-				remaining -= read;
+			var length = checked( end - start );
+			var copied = await StreamOperations.CopyRangeAsync(
+				this.data.Stream, destination, start, length, BufferSize, cancellationToken
+			).ConfigureAwait( false );
+			if ( copied != length ) {
+				throw new EndOfStreamException( "unexpected end of temporary input spool" );
 			}
-			return checked( end - start );
+			return copied;
 		}
 
 		public async Task<long> GetRangeLengthAsync(
@@ -419,9 +408,8 @@ public static class Command {
 		private readonly CsplitOptions options;
 		private readonly CommandContext context;
 		private readonly ByteOutputStream standardOutput;
-		private readonly string? inputFullPath;
-		private readonly List<string> createdFiles = new();
-		private FileSystemEntryIdentity? inputIdentity;
+		private readonly SplitOutputGuard guard;
+		private readonly RecursiveCleanupJournal cleanup = new();
 		private int outputNumber;
 
 		public OutputManager(
@@ -432,9 +420,7 @@ public static class Command {
 			this.options = options;
 			this.context = context;
 			this.standardOutput = standardOutput;
-			this.inputFullPath = "-" == options.InputPath
-				? null
-				: System.IO.Path.GetFullPath( options.InputPath );
+			this.guard = new SplitOutputGuard( options.InputPath );
 		}
 
 		public async Task WritePieceAsync(
@@ -458,7 +444,7 @@ public static class Command {
 				this.options.SuffixFormatter?.Format( this.outputNumber )
 					?? this.outputNumber.ToString( $"D{this.options.Digits}", CultureInfo.InvariantCulture )
 			);
-			await this.EnsureDoesNotOverwriteInputAsync( fileName ).ConfigureAwait( false );
+			await this.guard.CheckAsync( fileName, this.context.CancellationToken ).ConfigureAwait( false );
 			await using ( var destination = new FileStream(
 				fileName,
 				FileMode.Create,
@@ -467,7 +453,12 @@ public static class Command {
 				BufferSize,
 				FileOptions.Asynchronous | FileOptions.SequentialScan
 			) ) {
-				this.createdFiles.Add( fileName );
+				if ( !this.options.KeepFiles ) {
+					this.cleanup.Register( fileName, _ => {
+						File.Delete( fileName );
+						return ValueTask.CompletedTask;
+					} );
+				}
 				this.outputNumber++;
 				await input.CopyLinesAsync(
 					firstLine,
@@ -485,65 +476,19 @@ public static class Command {
 			}
 		}
 
-		public async Task CleanupAsync() {
-			if ( this.options.KeepFiles ) {
-				return;
-			}
-			for ( var index = this.createdFiles.Count - 1; 0 <= index; index-- ) {
-				try {
-					File.Delete( this.createdFiles[index] );
-				} catch ( Exception exception ) when (
-					exception is IOException
-					or UnauthorizedAccessException
-					or System.Security.SecurityException
-				) {
-					try {
-						await this.context.Diagnostics.ErrorAsync(
-							$"{this.createdFiles[index]}: {exception.Message}",
-							CancellationToken.None
-						).ConfigureAwait( false );
-					} catch {
-						// Cleanup diagnostics must not replace the original result.
-					}
-				}
-			}
-			this.createdFiles.Clear();
-		}
+		public void Commit() => this.cleanup.Commit();
 
-		public async Task EnsureDoesNotOverwriteInputAsync( string outputPath ) {
-			if ( null == this.inputFullPath ) {
-				return;
-			}
-			var outputFullPath = System.IO.Path.GetFullPath( outputPath );
-			var comparison = OperatingSystem.IsWindows()
-				? StringComparison.OrdinalIgnoreCase
-				: StringComparison.Ordinal;
-			if ( string.Equals( this.inputFullPath, outputFullPath, comparison ) ) {
-				throw new IOException( $"'{outputPath}' would overwrite input; aborting" );
-			}
-			if ( !File.Exists( outputFullPath ) && !Directory.Exists( outputFullPath ) ) {
-				return;
-			}
-			this.inputIdentity ??= (
-				await SystemReadOnlyFileSystemProvider.Instance.ObserveAsync(
-					this.inputFullPath,
-					followSymbolicLink: true,
-					cancellationToken: this.context.CancellationToken
-				).ConfigureAwait( false )
-			).EntryIdentity;
-			var outputIdentity = (
-				await SystemReadOnlyFileSystemProvider.Instance.ObserveAsync(
-					outputFullPath,
-					followSymbolicLink: true,
-					cancellationToken: this.context.CancellationToken
-				).ConfigureAwait( false )
-			).EntryIdentity;
-			if (
-				this.inputIdentity.Value.IsAvailable
-				&& outputIdentity.IsAvailable
-				&& this.inputIdentity.Value == outputIdentity
-			) {
-				throw new IOException( $"'{outputPath}' would overwrite input; aborting" );
+		public async Task CleanupAsync() {
+			var report = await this.cleanup.RollbackAsync( CancellationToken.None ).ConfigureAwait( false );
+			foreach ( var failure in report.Failures ) {
+				try {
+					await this.context.Diagnostics.ErrorAsync(
+						$"{failure.Description}: {failure.Message}",
+						CancellationToken.None
+					).ConfigureAwait( false );
+				} catch {
+					// Cleanup diagnostics must not replace the original result.
+				}
 			}
 		}
 	}
@@ -812,24 +757,12 @@ public static class Command {
 					context.CancellationToken
 				).ConfigureAwait( false );
 			}
-			Stream input;
-			var disposeInput = false;
-			if ( "-" == options.InputPath ) {
-				input = context.StandardInputStream ?? (
-					inputAdapter = new TextReaderStream( context.StandardInput, leaveOpen: true )
-				);
-			} else {
-				input = new FileStream(
-					options.InputPath,
-					FileMode.Open,
-					FileAccess.Read,
-					FileShare.Read,
-					BufferSize,
-					FileOptions.Asynchronous | FileOptions.SequentialScan
-				);
-				disposeInput = true;
+			var operand = new InputOperand( options.InputPath );
+			if ( operand.IsStandardInput && context.StandardInputStream is null ) {
+				inputAdapter = new TextReaderStream( context.StandardInput, leaveOpen: true );
 			}
-			try {
+			await using ( var source = inputAdapter is null ? InputSource.OpenBinary( operand, context ) : null ) {
+				Stream input = source?.BinaryStream ?? inputAdapter!;
 				await using var indexedInput = await IndexedInput.CreateAsync(
 					input,
 					context.CancellationToken
@@ -837,12 +770,9 @@ public static class Command {
 				outputManager = new OutputManager( options, context, standardOutput );
 				var engine = new Engine( options, indexedInput, outputManager, context.CancellationToken );
 				await engine.ExecuteAsync().ConfigureAwait( false );
-			} finally {
-				if ( disposeInput ) {
-					await input.DisposeAsync().ConfigureAwait( false );
-				}
 			}
 			await standardOutput.CompleteAsync( context.CancellationToken ).ConfigureAwait( false );
+			outputManager.Commit();
 			return CommandExitCodes.Success;
 		} catch ( OperationCanceledException ) {
 			if ( null != outputManager ) {
@@ -1055,21 +985,6 @@ public static class Command {
 	private static string CreateMatchNotFoundMessage( string source, long repetition ) => 0 == repetition
 		? $"{source}: match not found"
 		: $"{source}: match not found on repetition {repetition.ToString( CultureInfo.InvariantCulture )}";
-
-	private static async Task ReadExactlyAsync(
-		Stream stream,
-		Memory<byte> buffer,
-		CancellationToken cancellationToken
-	) {
-		var offset = 0;
-		while ( offset < buffer.Length ) {
-			var read = await stream.ReadAsync( buffer[offset..], cancellationToken ).ConfigureAwait( false );
-			if ( 0 == read ) {
-				throw new EndOfStreamException();
-			}
-			offset += read;
-		}
-	}
 
 	private static Task WriteHelpAsync(
 		ByteOutputStream output,

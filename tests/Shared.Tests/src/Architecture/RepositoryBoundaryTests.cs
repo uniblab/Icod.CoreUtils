@@ -56,7 +56,7 @@ public sealed class RepositoryBoundaryTests {
 			GetProjectProperty( project, "IsPackable" )
 		);
 		Assert.Equal(
-			"2.2.1",
+			"$(IcodCommandFrameworkVersion)",
 			GetPackageVersion( project, "Icod.CommandFramework" )
 		);
 		Assert.Equal(
@@ -74,6 +74,17 @@ public sealed class RepositoryBoundaryTests {
 		Assert.Null(
 			GetPackageVersion( project, "Icod.CoreUtils.Shared" )
 		);
+	}
+
+	/// <summary>Checks that the suite consumes the framework's creation-mask contract and implementation.</summary>
+	[Fact]
+	public void CreationMaskTypesBelongToCommandFramework() {
+		var shared = typeof( SharedUtils ).Assembly;
+		var framework = typeof( Icod.CommandFramework.FileSystem.Modes.IFileCreationMaskProvider ).Assembly;
+		Assert.Equal( "Icod.CommandFramework", framework.GetName().Name );
+		Assert.Same( framework, typeof( Icod.CommandFramework.FileSystem.Modes.SystemFileCreationMaskProvider ).Assembly );
+		Assert.Null( shared.GetType( "Icod.CoreUtils.Shared.FileSystem.Modes.IFileCreationMaskProvider" ) );
+		Assert.Null( shared.GetType( "Icod.CoreUtils.Shared.FileSystem.Modes.SystemFileCreationMaskProvider" ) );
 	}
 
 	/// <summary>Checks the engine linked by the compiled Shared library, including generated code.</summary>

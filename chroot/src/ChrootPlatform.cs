@@ -5,6 +5,7 @@ namespace Icod.CoreUtils.ChRoot;
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Icod.CommandFramework.Platform;
 
 /// <summary>Describes the host operations required to perform <c>chroot</c>.</summary>
 public interface IChrootPlatform {
@@ -112,44 +113,44 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 	}
 
 	/// <inheritdoc />
-	public ValueTask<ChrootExecutionResult> ExecuteAsync( ChrootExecutionRequest request, CancellationToken cancellationToken = default ) {
+	public async ValueTask<ChrootExecutionResult> ExecuteAsync( ChrootExecutionRequest request, CancellationToken cancellationToken = default ) {
 		ArgumentNullException.ThrowIfNull( request );
 		cancellationToken.ThrowIfCancellationRequested();
 		if ( !IsSupported ) {
-			return ValueTask.FromResult( new ChrootExecutionResult( InternalFailure, $"chroot: {UnsupportedReason}" ) );
+			return new ChrootExecutionResult( InternalFailure, $"chroot: {UnsupportedReason}" );
 		}
 
 		var oldRoot = IsCurrentRoot( request.RootDirectory );
 		CredentialResolution? outerCredentials = null;
 		if ( !oldRoot && ( null != request.UserSpec || null != request.GroupsSpec ) ) {
-			outerCredentials = ResolveCredentials( request.UserSpec, request.GroupsSpec );
+			outerCredentials = await ResolveCredentialsAsync( request.UserSpec, request.GroupsSpec, cancellationToken ).ConfigureAwait( false );
 		}
 
 		if ( 0 != NativeMethods.ChRoot( request.RootDirectory ) ) {
-			return ValueTask.FromResult( Failure( $"chroot: cannot change root directory to '{request.RootDirectory}'" ) );
+			return Failure( $"chroot: cannot change root directory to '{request.RootDirectory}'" );
 		}
 		if ( !request.SkipChdir && 0 != NativeMethods.ChDir( "/" ) ) {
-			return ValueTask.FromResult( Failure( "chroot: cannot chdir to root directory" ) );
+			return Failure( "chroot: cannot chdir to root directory" );
 		}
 
 		if ( null != request.UserSpec || null != request.GroupsSpec ) {
-			var innerCredentials = ResolveCredentials( request.UserSpec, request.GroupsSpec );
+			var innerCredentials = await ResolveCredentialsAsync( request.UserSpec, request.GroupsSpec, cancellationToken ).ConfigureAwait( false );
 			var credentials = ( innerCredentials.Succeeded )
 				? innerCredentials
 				: outerCredentials
 			;
 			if ( null == credentials || !credentials.Succeeded ) {
 				var diagnostic = innerCredentials.Error ?? outerCredentials?.Error ?? "invalid user or group specification";
-				return ValueTask.FromResult( new ChrootExecutionResult( InternalFailure, $"chroot: {diagnostic}" ) );
+				return new ChrootExecutionResult( InternalFailure, $"chroot: {diagnostic}" );
 			}
 			var credentialFailure = ApplyCredentials( credentials );
 			if ( null != credentialFailure ) {
-				return ValueTask.FromResult( credentialFailure );
+				return credentialFailure;
 			}
 		}
 
 		cancellationToken.ThrowIfCancellationRequested();
-		return ValueTask.FromResult( ExecuteCommand( request.Command ) );
+		return ExecuteCommand( request.Command );
 	}
 
 	private static ChrootExecutionResult? ApplyCredentials( CredentialResolution credentials ) {
@@ -190,7 +191,11 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 		}
 	}
 
-	private static CredentialResolution ResolveCredentials( string? userSpec, string? groupsSpec ) {
+	private static async ValueTask<CredentialResolution> ResolveCredentialsAsync(
+		string? userSpec,
+		string? groupsSpec,
+		CancellationToken cancellationToken
+	) {
 		uint? userId = null;
 		uint? groupId = null;
 		string? userName = null;
@@ -206,7 +211,7 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 				return CredentialResolution.Failure( $"invalid user specification '{userSpec}'" );
 			}
 			if ( !string.IsNullOrEmpty( userToken ) ) {
-				var user = ResolveUser( userToken );
+				var user = await ResolveUserAsync( userToken, cancellationToken ).ConfigureAwait( false );
 				if ( !user.Succeeded ) {
 					return CredentialResolution.Failure( user.Error! );
 				}
@@ -215,7 +220,7 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 				userName = user.UserName;
 			}
 			if ( !string.IsNullOrEmpty( groupToken ) ) {
-				var group = ResolveGroup( groupToken );
+				var group = await ResolveGroupAsync( groupToken, cancellationToken ).ConfigureAwait( false );
 				if ( !group.Succeeded ) {
 					return CredentialResolution.Failure( group.Error! );
 				}
@@ -240,7 +245,7 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 					if ( string.IsNullOrEmpty( text ) ) {
 						return CredentialResolution.Failure( $"invalid group list '{groupsSpec}'" );
 					}
-					var group = ResolveGroup( text );
+					var group = await ResolveGroupAsync( text, cancellationToken ).ConfigureAwait( false );
 					if ( !group.Succeeded ) {
 						return CredentialResolution.Failure( group.Error! );
 					}
@@ -254,6 +259,7 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 		} else if ( userId.HasValue ) {
 			setSupplementary = true;
 			if ( null != userName && groupId.HasValue ) {
+				// chroot needs a failure result and the selected primary group, which may be overridden.
 				var groupList = ResolveGroupList( userName, groupId.Value );
 				if ( !groupList.Succeeded ) {
 					return CredentialResolution.Failure( groupList.Error! );
@@ -264,70 +270,45 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 		return CredentialResolution.Success( userId, groupId, userName, supplementary, setSupplementary );
 	}
 
-	private static UserResolution ResolveUser( string token ) {
-		ArgumentException.ThrowIfNullOrEmpty( token );
+	private static async ValueTask<UserResolution> ResolveUserAsync( string token, CancellationToken cancellationToken ) {
 		var text = token.Trim();
-		var forceNumeric = text.StartsWith( '+' );
-		if ( forceNumeric ) {
+		var identities = SystemIdentityProvider.Instance;
+		UserIdentity? user = null;
+		if ( text.StartsWith( '+' ) ) {
 			text = text[ 1.. ];
+		} else if ( 0 < text.Length ) {
+			user = await identities.FindUserAsync( text, cancellationToken ).ConfigureAwait( false );
 		}
-		if ( !forceNumeric ) {
-			var byName = NativeMethods.GetPwNam( text );
-			if ( IntPtr.Zero != byName ) {
-				return UserFromPointer( byName );
+		if ( user is null ) {
+			if ( !uint.TryParse( text, NumberStyles.None, CultureInfo.InvariantCulture, out var numericId ) ) {
+				return UserResolution.Failure( $"invalid user '{token}'" );
+			}
+			user = await identities.FindUserByIdAsync( text, cancellationToken ).ConfigureAwait( false );
+			if ( user is null ) {
+				return UserResolution.Success( numericId, null, null );
 			}
 		}
-		if ( !uint.TryParse( text, NumberStyles.None, CultureInfo.InvariantCulture, out var numericId ) ) {
-			return UserResolution.Failure( $"invalid user '{token}'" );
-		}
-		var byId = NativeMethods.GetPwUid( numericId );
-		if ( IntPtr.Zero != byId ) {
-			var known = UserFromPointer( byId );
-			return UserResolution.Success( numericId, known.GroupId, known.UserName );
-		}
-		return UserResolution.Success( numericId, null, null );
+		return UserResolution.Success(
+			uint.Parse( user.Id, CultureInfo.InvariantCulture ),
+			uint.Parse( user.PrimaryGroup.Id, CultureInfo.InvariantCulture ),
+			user.Name
+		);
 	}
 
-	private static UserResolution UserFromPointer( IntPtr pointer ) {
-		if ( IntPtr.Zero == pointer ) {
-			return UserResolution.Failure( "invalid user" );
-		}
-		var native = Marshal.PtrToStructure<PasswdPrefix>( pointer );
-		_ = native.Password;
-		var name = Marshal.PtrToStringUTF8( native.Name );
-		return UserResolution.Success( native.UserId, native.GroupId, name );
-	}
-
-	private static GroupResolution ResolveGroup( string token ) {
-		ArgumentException.ThrowIfNullOrEmpty( token );
+	private static async ValueTask<GroupResolution> ResolveGroupAsync( string token, CancellationToken cancellationToken ) {
 		var text = token.Trim();
-		var forceNumeric = text.StartsWith( '+' );
-		if ( forceNumeric ) {
+		if ( text.StartsWith( '+' ) ) {
 			text = text[ 1.. ];
-		}
-		if ( !forceNumeric ) {
-			var byName = NativeMethods.GetGrNam( text );
-			if ( IntPtr.Zero != byName ) {
-				var native = Marshal.PtrToStructure<GroupPrefix>( byName );
-				_ = native.Name;
-				_ = native.Password;
-				return GroupResolution.Success( native.GroupId );
+		} else if ( 0 < text.Length ) {
+			var group = await SystemIdentityProvider.Instance.FindGroupAsync( text, cancellationToken ).ConfigureAwait( false );
+			if ( group is not null ) {
+				return GroupResolution.Success( uint.Parse( group.Id, CultureInfo.InvariantCulture ) );
 			}
 		}
-		if ( !uint.TryParse( text, NumberStyles.None, CultureInfo.InvariantCulture, out var numericId ) ) {
-			return GroupResolution.Failure( $"invalid group '{token}'" );
-		}
-		if ( forceNumeric ) {
-			return GroupResolution.Success( numericId );
-		}
-		var byId = NativeMethods.GetGrGid( numericId );
-		if ( IntPtr.Zero != byId ) {
-			var native = Marshal.PtrToStructure<GroupPrefix>( byId );
-			_ = native.Name;
-			_ = native.Password;
-			return GroupResolution.Success( native.GroupId );
-		}
-		return GroupResolution.Success( numericId );
+		// A numeric group does not need an entry in the current root's group database.
+		return uint.TryParse( text, NumberStyles.None, CultureInfo.InvariantCulture, out var numericId )
+			? GroupResolution.Success( numericId )
+			: GroupResolution.Failure( $"invalid group '{token}'" );
 	}
 
 	private static GroupListResolution ResolveGroupList( string userName, uint primaryGroup ) {
@@ -396,21 +377,6 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 			return $"error {error.ToString( CultureInfo.InvariantCulture )}";
 		}
 		return text;
-	}
-
-	[StructLayout( LayoutKind.Sequential )]
-	private struct PasswdPrefix {
-		public IntPtr Name;
-		public IntPtr Password;
-		public uint UserId;
-		public uint GroupId;
-	}
-
-	[StructLayout( LayoutKind.Sequential )]
-	private struct GroupPrefix {
-		public IntPtr Name;
-		public IntPtr Password;
-		public uint GroupId;
 	}
 
 	private sealed class CredentialResolution {
@@ -491,14 +457,6 @@ public sealed class SystemChrootPlatform : IChrootPlatform {
 		public static extern int SetGid( uint groupId );
 		[DllImport( "libc", EntryPoint = "setgroups", SetLastError = true )]
 		public static extern int SetGroups( nuint count, IntPtr groups );
-		[DllImport( "libc", EntryPoint = "getpwnam", SetLastError = true )]
-		public static extern IntPtr GetPwNam( [MarshalAs( UnmanagedType.LPUTF8Str )] string name );
-		[DllImport( "libc", EntryPoint = "getpwuid", SetLastError = true )]
-		public static extern IntPtr GetPwUid( uint userId );
-		[DllImport( "libc", EntryPoint = "getgrnam", SetLastError = true )]
-		public static extern IntPtr GetGrNam( [MarshalAs( UnmanagedType.LPUTF8Str )] string name );
-		[DllImport( "libc", EntryPoint = "getgrgid", SetLastError = true )]
-		public static extern IntPtr GetGrGid( uint groupId );
 		[DllImport( "libc", EntryPoint = "getgrouplist", SetLastError = true )]
 		public static extern int GetGroupList(
 			[MarshalAs( UnmanagedType.LPUTF8Str )] string user,

@@ -23,11 +23,13 @@ namespace Icod.CoreUtils.Shared.DirectoryListing;
 
 using System.Globalization;
 using System.Text;
+using Icod.CommandFramework.FileSystem.Traversal;
 
 /// <summary>Represents one parsed GNU <c>LS_COLORS</c> database.</summary>
 public sealed class LsColors {
 	private readonly Dictionary<string, string> indicators;
 	private readonly List<LsColorPattern> patterns;
+	private readonly PathnamePattern[] colorPatterns;
 
 	private LsColors(
 		Dictionary<string, string> indicators,
@@ -35,6 +37,7 @@ public sealed class LsColors {
 	) {
 		this.indicators = indicators;
 		this.patterns = patterns;
+		this.colorPatterns = patterns.Select( static rule => GlobMatcher.Parse( rule.Pattern ) ).ToArray();
 	}
 
 	/// <summary>Gets an empty color database.</summary>
@@ -118,7 +121,7 @@ public sealed class LsColors {
 		if ( indicator is "fi" or "ex" or "mh" ) {
 			for ( var index = this.patterns.Count - 1; index >= 0; index-- ) {
 				var pattern = this.patterns[ index ];
-				if ( GlobMatcher.IsMatch( fileName, pattern.Pattern ) ) {
+				if ( this.colorPatterns[ index ].IsMatch( fileName ) ) {
 					return pattern.Sequence;
 				}
 			}
@@ -314,76 +317,31 @@ public sealed class LsColors {
 /// <param name="Sequence">The decoded terminal style sequence.</param>
 public sealed record LsColorPattern( string Pattern, string Sequence );
 
-/// <summary>Provides the small GNU glob subset shared by listing filters and color rules.</summary>
+/// <summary>Applies the case-sensitive glob policy used by directory listings and color selectors.</summary>
 public static class GlobMatcher {
-	/// <summary>Matches text using <c>*</c>, <c>?</c>, and bracket expressions.</summary>
-	/// <param name="text">The candidate text.</param>
-	/// <param name="pattern">The glob pattern.</param>
-	/// <returns>Whether the complete text matches.</returns>
+	private static readonly PathnamePatternOptions ColorOptions = new() {
+		CaseSensitivity = PathCaseSensitivity.Sensitive,
+		LeadingPeriodPolicy = LeadingPeriodPolicy.WildcardMayMatch,
+		BackslashEscapes = false
+	};
+
+	private static readonly PathnamePatternOptions FilterOptions = new() {
+		CaseSensitivity = PathCaseSensitivity.Sensitive,
+		LeadingPeriodPolicy = LeadingPeriodPolicy.RequireExplicitPeriod,
+		BackslashEscapes = false
+	};
+
+	/// <summary>Compiles a color rule, or a listing filter that must explicitly name a leading period.</summary>
+	internal static PathnamePattern Parse( string pattern, bool filter = false ) =>
+		PathnamePattern.Parse( pattern, filter ? FilterOptions : ColorOptions );
+
+	/// <summary>Matches one selector, including an empty COLORTERM value, against a glob.</summary>
 	public static bool IsMatch( string text, string pattern ) {
 		ArgumentNullException.ThrowIfNull( text );
 		ArgumentNullException.ThrowIfNull( pattern );
-		return Match( text, 0, pattern, 0 );
-	}
-
-	private static bool Match( string text, int textIndex, string pattern, int patternIndex ) {
-		while ( patternIndex < pattern.Length ) {
-			var token = pattern[ patternIndex++ ];
-			if ( '*' == token ) {
-				while ( patternIndex < pattern.Length && '*' == pattern[ patternIndex ] ) {
-					patternIndex++;
-				}
-				if ( patternIndex == pattern.Length ) {
-					return true;
-				}
-				for ( var candidate = textIndex; candidate <= text.Length; candidate++ ) {
-					if ( Match( text, candidate, pattern, patternIndex ) ) {
-						return true;
-					}
-				}
-				return false;
-			}
-			if ( textIndex >= text.Length ) {
-				return false;
-			}
-			if ( '?' == token ) {
-				textIndex++;
-				continue;
-			}
-			if ( '[' == token ) {
-				var end = pattern.IndexOf( ']', patternIndex );
-				if ( end < 0 ) {
-					if ( '[' != text[ textIndex++ ] ) {
-						return false;
-					}
-					continue;
-				}
-				var negate = patternIndex < end && ( pattern[ patternIndex ] is '!' or '^' );
-				if ( negate ) {
-					patternIndex++;
-				}
-				var matched = false;
-				while ( patternIndex < end ) {
-					var first = pattern[ patternIndex++ ];
-					if ( patternIndex + 1 < end && '-' == pattern[ patternIndex ] ) {
-						patternIndex++;
-						var last = pattern[ patternIndex++ ];
-						matched |= text[ textIndex ] >= first && text[ textIndex ] <= last;
-					} else {
-						matched |= text[ textIndex ] == first;
-					}
-				}
-				patternIndex = end + 1;
-				if ( negate == matched ) {
-					return false;
-				}
-				textIndex++;
-				continue;
-			}
-			if ( token != text[ textIndex++ ] ) {
-				return false;
-			}
+		if ( 0 == text.Length ) {
+			return pattern.All( static character => '*' == character );
 		}
-		return textIndex == text.Length;
+		return Parse( pattern ).IsMatch( text );
 	}
 }

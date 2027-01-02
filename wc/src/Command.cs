@@ -9,6 +9,7 @@ using System.Text;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.IO;
+using Icod.CommandFramework.Text;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 
 /// <summary>
@@ -301,9 +302,7 @@ public static class Command {
 					return;
 			}
 
-			this.myCurrentLineLength += GetDisplayWidth(
-				rune
-			);
+			this.myCurrentLineLength += Math.Max( 0, UnicodeDisplayWidthProvider.Instance.GetWidth( rune ) );
 			this.myCurrentLineMaximum = Math.Max(
 				this.myCurrentLineMaximum,
 				this.myCurrentLineLength
@@ -922,72 +921,6 @@ public static class Command {
 			|| 0x2007 == rune.Value
 			|| 0x202F == rune.Value
 			|| 0x2060 == rune.Value
-		;
-	}
-
-	private static int GetDisplayWidth(
-		Rune rune
-	) {
-		var category = Rune.GetUnicodeCategory(
-			rune
-		);
-		if (
-			UnicodeCategory.Control == category
-			|| UnicodeCategory.Format == category
-			|| UnicodeCategory.NonSpacingMark == category
-			|| UnicodeCategory.EnclosingMark == category
-		) {
-			return 0;
-		}
-
-		var value = rune.Value;
-		return (
-			0x1100 <= value
-			&& (
-				value <= 0x115F
-				|| 0x2329 == value
-				|| 0x232A == value
-				|| (
-					0x2E80 <= value
-					&& value <= 0xA4CF
-					&& 0x303F != value
-				)
-				|| (
-					0xAC00 <= value
-					&& value <= 0xD7A3
-				)
-				|| (
-					0xF900 <= value
-					&& value <= 0xFAFF
-				)
-				|| (
-					0xFE10 <= value
-					&& value <= 0xFE19
-				)
-				|| (
-					0xFE30 <= value
-					&& value <= 0xFE6F
-				)
-				|| (
-					0xFF00 <= value
-					&& value <= 0xFF60
-				)
-				|| (
-					0xFFE0 <= value
-					&& value <= 0xFFE6
-				)
-				|| (
-					0x1F300 <= value
-					&& value <= 0x1FAFF
-				)
-				|| (
-					0x20000 <= value
-					&& value <= 0x3FFFD
-				)
-			)
-		)
-			? 2
-			: 1
 		;
 	}
 

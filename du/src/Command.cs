@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.FileSystem.Metadata;
 using Icod.CommandFramework.FileSystem.Traversal;
+using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 using Icod.CoreUtils.Shared.FileSystem.Usage;
 using Icod.CoreUtils.Shared.Presentation;
@@ -62,8 +64,9 @@ public static class Command {
 		}
 		List<string> paths;
 		try {
-			paths = await ResolvePathsAsync( options, stdin, cancellationToken ).ConfigureAwait( false );
-		} catch ( Exception exception ) when ( exception is DuUsageException or IOException or UnauthorizedAccessException ) {
+			var context = new CommandContext( "du", stdin, stdout, stderr, cancellationToken: cancellationToken );
+			paths = await ResolvePathsAsync( options, context ).ConfigureAwait( false );
+		} catch ( Exception exception ) when ( exception is DuUsageException or IOException or UnauthorizedAccessException or ArgumentException ) {
 			await stderr.WriteLineAsync( $"du: {exception.Message}" ).ConfigureAwait( false );
 			return 1;
 		}
@@ -214,45 +217,25 @@ public static class Command {
 		return output.ToString();
 	}
 
-	private static async Task<List<string>> ResolvePathsAsync( DuOptions options, TextReader input, CancellationToken cancellationToken ) {
-		if ( options.Files0From is null ) return new List<string>( options.Paths );
-		if ( options.Paths.Count > 0 ) throw new DuUsageException( "file operands cannot be combined with --files0-from" );
-		StreamReader? ownedReader = null;
-		var source = input;
-		if ( options.Files0From != "-" ) {
-			ownedReader = new StreamReader(
-				new FileStream( options.Files0From, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous ),
-				new UTF8Encoding( false, true ),
-				detectEncodingFromByteOrderMarks: true
-			);
-			source = ownedReader;
+	private static async Task<List<string>> ResolvePathsAsync( DuOptions options, CommandContext context ) {
+		if ( options.Files0From is null ) {
+			return new List<string>( options.Paths );
 		}
-		try {
-			var paths = new List<string>();
-			var current = new StringBuilder();
-			var buffer = new char[ 4096 ];
-			while ( true ) {
-				var read = await source.ReadAsync( buffer.AsMemory(), cancellationToken ).ConfigureAwait( false );
-				if ( read == 0 ) break;
-				for ( var index = 0; index < read; index++ ) {
-					if ( buffer[ index ] != '\0' ) {
-						current.Append( buffer[ index ] );
-						continue;
-					}
-					if ( current.Length == 0 ) {
-						throw new DuUsageException( $"{options.Files0From}: invalid zero-length file name" );
-					}
-					paths.Add( current.ToString() );
-					current.Clear();
-				}
-			}
-			if ( current.Length > 0 ) paths.Add( current.ToString() );
-			return paths;
-		} finally {
-			if ( ownedReader is not null ) {
-				ownedReader.Dispose();
-			}
+		if ( options.Paths.Count > 0 ) {
+			throw new DuUsageException( "file operands cannot be combined with --files0-from" );
 		}
+		await using var source = InputSource.OpenText(
+			new InputOperand( options.Files0From ), context, new UTF8Encoding( false, true )
+		);
+		var reader = new DelimitedRecordReader( source.TextReader!, separator: '\0' );
+		var paths = new List<string>();
+		while ( await reader.ReadAsync( context.CancellationToken ).ConfigureAwait( false ) is { } path ) {
+			if ( 0 == path.Length ) {
+				throw new DuUsageException( $"{options.Files0From}: invalid zero-length file name" );
+			}
+			paths.Add( path );
+		}
+		return paths;
 	}
 
 	private static async Task PrintHelpAsync( TextWriter output ) {

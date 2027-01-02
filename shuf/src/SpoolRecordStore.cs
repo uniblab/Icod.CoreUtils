@@ -1,6 +1,5 @@
 namespace Icod.CoreUtils.Shuf;
 
-using System.Buffers;
 using System.Buffers.Binary;
 using Icod.CommandFramework.IO;
 using Icod.CommandFramework.Records;
@@ -148,19 +147,9 @@ internal sealed class SpoolRecordStore : IAsyncDisposable {
 		if ( this.Count < count ) {
 			throw new ArgumentOutOfRangeException( nameof( count ) );
 		}
-		var buffer = ArrayPool<byte>.Shared.Rent( StreamOperations.DefaultBufferSize );
-		try {
-			for ( ulong index = 0; index < count; index++ ) {
-				await this.WriteRecordAsync(
-					destination,
-					index,
-					separator,
-					buffer,
-					cancellationToken
-				).ConfigureAwait( false );
-			}
-		} finally {
-			ArrayPool<byte>.Shared.Return( buffer );
+		ReadOnlyMemory<byte> terminator = new byte[] { separator };
+		for ( ulong index = 0; index < count; index++ ) {
+			await this.WriteRecordAsync( destination, index, terminator, cancellationToken ).ConfigureAwait( false );
 		}
 	}
 
@@ -183,32 +172,22 @@ internal sealed class SpoolRecordStore : IAsyncDisposable {
 		if ( 0UL == this.Count ) {
 			throw new InvalidOperationException( "no lines to repeat" );
 		}
-		var buffer = ArrayPool<byte>.Shared.Rent( StreamOperations.DefaultBufferSize );
-		try {
-			var written = System.Numerics.BigInteger.Zero;
-			while ( !count.HasValue || written < count.Value ) {
-				cancellationToken.ThrowIfCancellationRequested();
-				var index = 0UL;
-				if ( 1UL < this.Count ) {
-					if ( null == randomSource ) {
-						throw new InvalidOperationException( "A random source is required to repeat multiple records." );
-					}
-					index = await randomSource.NextInclusiveAsync(
-						this.Count - 1UL,
-						cancellationToken
-					).ConfigureAwait( false );
+		ReadOnlyMemory<byte> terminator = new byte[] { separator };
+		var written = System.Numerics.BigInteger.Zero;
+		while ( !count.HasValue || written < count.Value ) {
+			cancellationToken.ThrowIfCancellationRequested();
+			var index = 0UL;
+			if ( 1UL < this.Count ) {
+				if ( null == randomSource ) {
+					throw new InvalidOperationException( "A random source is required to repeat multiple records." );
 				}
-				await this.WriteRecordAsync(
-					destination,
-					index,
-					separator,
-					buffer,
+				index = await randomSource.NextInclusiveAsync(
+					this.Count - 1UL,
 					cancellationToken
 				).ConfigureAwait( false );
-				written += System.Numerics.BigInteger.One;
 			}
-		} finally {
-			ArrayPool<byte>.Shared.Return( buffer );
+			await this.WriteRecordAsync( destination, index, terminator, cancellationToken ).ConfigureAwait( false );
+			written += System.Numerics.BigInteger.One;
 		}
 	}
 
@@ -237,7 +216,7 @@ internal sealed class SpoolRecordStore : IAsyncDisposable {
 			throw new ArgumentOutOfRangeException( nameof( index ) );
 		}
 		this.myIndex.Stream.Seek( checked( (long)index * LocationSize ), SeekOrigin.Begin );
-		await ReadExactlyAsync( this.myIndex.Stream, this.myLocationBuffer, cancellationToken ).ConfigureAwait( false );
+		await this.myIndex.Stream.ReadExactlyAsync( this.myLocationBuffer, cancellationToken ).ConfigureAwait( false );
 		return new RecordLocation(
 			BinaryPrimitives.ReadInt64LittleEndian( this.myLocationBuffer.AsSpan( 0, sizeof( long ) ) ),
 			BinaryPrimitives.ReadInt64LittleEndian( this.myLocationBuffer.AsSpan( sizeof( long ), sizeof( long ) ) )
@@ -261,45 +240,17 @@ internal sealed class SpoolRecordStore : IAsyncDisposable {
 	private async Task WriteRecordAsync(
 		Stream destination,
 		ulong index,
-		byte separator,
-		byte[] buffer,
+		ReadOnlyMemory<byte> terminator,
 		CancellationToken cancellationToken
 	) {
 		var location = await this.ReadLocationAsync( index, cancellationToken ).ConfigureAwait( false );
-		this.myData.Stream.Seek( location.Offset, SeekOrigin.Begin );
-		var remaining = location.Length;
-		while ( 0L < remaining ) {
-			var requested = (int)Math.Min( buffer.Length, remaining );
-			var count = await this.myData.Stream.ReadAsync(
-				buffer.AsMemory( 0, requested ),
-				cancellationToken
-			).ConfigureAwait( false );
-			if ( 0 == count ) {
-				throw new EndOfStreamException( "temporary record data ended unexpectedly" );
-			}
-			await destination.WriteAsync(
-				buffer.AsMemory( 0, count ),
-				cancellationToken
-			).ConfigureAwait( false );
-			remaining -= count;
+		var copied = await StreamOperations.CopyRangeAsync(
+			this.myData.Stream, destination, location.Offset, location.Length, cancellationToken: cancellationToken
+		).ConfigureAwait( false );
+		if ( copied != location.Length ) {
+			throw new EndOfStreamException( "temporary record data ended unexpectedly" );
 		}
-		buffer[0] = separator;
-		await destination.WriteAsync( buffer.AsMemory( 0, 1 ), cancellationToken ).ConfigureAwait( false );
-	}
-
-	private static async Task ReadExactlyAsync(
-		Stream source,
-		Memory<byte> buffer,
-		CancellationToken cancellationToken
-	) {
-		var offset = 0;
-		while ( offset < buffer.Length ) {
-			var count = await source.ReadAsync( buffer[offset..], cancellationToken ).ConfigureAwait( false );
-			if ( 0 == count ) {
-				throw new EndOfStreamException( "temporary record index ended unexpectedly" );
-			}
-			offset += count;
-		}
+		await destination.WriteAsync( terminator, cancellationToken ).ConfigureAwait( false );
 	}
 
 	private void ThrowIfNotSealed() {

@@ -8,13 +8,15 @@ using System.Globalization;
 using System.Text;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
-using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.CommandFramework.IO;
+using Icod.CommandFramework.Records;
+using Icod.CommandFramework.Temporary;
+using Icod.CoreUtils.Shared.FileSystem;
 
 /// <summary>Implements GNU-compatible byte-preserving file splitting.</summary>
 public static class Command {
 	private const string VersionText = "split (Icod.CoreUtils) 1.0";
-	private const int BufferSize = 64 * 1024;
+	private const int BufferSize = StreamOperations.DefaultBufferSize;
 
 	private enum SplitMode {
 		Lines,
@@ -57,70 +59,6 @@ public static class Command {
 		public string? Filter { get; set; }
 	}
 
-	private sealed class BufferedRecordReader {
-		private readonly Stream source;
-		private readonly byte separator;
-		private readonly byte[] buffer = new byte[BufferSize];
-		private int offset;
-		private int count;
-		private bool endOfInput;
-
-		public BufferedRecordReader( Stream source, byte separator ) {
-			this.source = source;
-			this.separator = separator;
-		}
-
-		public async ValueTask<long?> ReadRecordAsync(
-			Stream? destination,
-			CancellationToken cancellationToken
-		) {
-			if ( null != destination ) {
-				destination.SetLength( 0 );
-				destination.Position = 0;
-			}
-			long length = 0;
-			var hasData = false;
-			while ( true ) {
-				if ( this.offset >= this.count ) {
-					if ( this.endOfInput ) {
-						if ( null != destination ) {
-							destination.Position = 0;
-						}
-						return hasData ? length : null;
-					}
-					this.count = await this.source.ReadAsync(
-						this.buffer.AsMemory(),
-						cancellationToken
-					).ConfigureAwait( false );
-					this.offset = 0;
-					if ( 0 == this.count ) {
-						this.endOfInput = true;
-						continue;
-					}
-				}
-
-				var available = this.buffer.AsSpan( this.offset, this.count - this.offset );
-				var relative = available.IndexOf( this.separator );
-				var take = 0 <= relative ? relative + 1 : available.Length;
-				if ( null != destination ) {
-					await destination.WriteAsync(
-						this.buffer.AsMemory( this.offset, take ),
-						cancellationToken
-					).ConfigureAwait( false );
-				}
-				this.offset += take;
-				length = checked( length + take );
-				hasData = true;
-				if ( 0 <= relative ) {
-					if ( null != destination ) {
-						destination.Position = 0;
-					}
-					return length;
-				}
-			}
-		}
-	}
-
 	private sealed class FilterExitException : IOException {
 		public int ExitStatus { get; }
 
@@ -136,13 +74,16 @@ public static class Command {
 		private bool disposed;
 
 		public Stream Stream { get; }
+		public DelimitedByteRecordWriter Records { get; }
 
 		public PieceWriter(
 			Stream stream,
+			byte separator,
 			CancellationToken cancellationToken,
 			Func<CancellationToken, Task>? finish = null
 		) {
 			this.Stream = stream;
+			this.Records = new DelimitedByteRecordWriter( stream, separator );
 			this.cancellationToken = cancellationToken;
 			this.finish = finish;
 		}
@@ -172,13 +113,14 @@ public static class Command {
 		}
 	}
 
-	private sealed class OutputManager {
+	private sealed class OutputManager : IDisposable {
 		private readonly SplitOptions options;
 		private readonly CommandContext context;
 		private readonly ByteOutputStream standardOutput;
 		private readonly ByteOutputStream standardError;
-		private readonly string? inputFullPath;
-		private FileSystemEntryIdentity? inputIdentity;
+		private readonly SplitOutputGuard guard;
+		private TemporaryWorkspace? workspace;
+		private string? commandFilePath;
 
 		public OutputManager(
 			SplitOptions options,
@@ -190,9 +132,7 @@ public static class Command {
 			this.context = context;
 			this.standardOutput = standardOutput;
 			this.standardError = standardError;
-			this.inputFullPath = "-" == options.InputPath
-				? null
-				: System.IO.Path.GetFullPath( options.InputPath );
+			this.guard = new SplitOutputGuard( options.InputPath );
 		}
 
 		public string GetName( long index ) {
@@ -207,7 +147,7 @@ public static class Command {
 
 		public async Task<PieceWriter> OpenAsync( long index ) {
 			var path = this.GetName( index );
-			await this.EnsureDoesNotOverwriteInputAsync( path ).ConfigureAwait( false );
+			await this.guard.CheckAsync( path, this.context.CancellationToken ).ConfigureAwait( false );
 			if ( this.options.Verbose ) {
 				await this.context.StandardError.WriteLineAsync(
 					$"creating file '{path}'".AsMemory(),
@@ -223,46 +163,9 @@ public static class Command {
 					BufferSize,
 					FileOptions.Asynchronous | FileOptions.SequentialScan
 				);
-				return new PieceWriter( stream, this.context.CancellationToken );
+				return new PieceWriter( stream, this.options.Separator, this.context.CancellationToken );
 			}
 			return await this.OpenFilterAsync( path ).ConfigureAwait( false );
-		}
-
-		private async Task EnsureDoesNotOverwriteInputAsync( string outputPath ) {
-			if ( null == this.inputFullPath ) {
-				return;
-			}
-			var outputFullPath = System.IO.Path.GetFullPath( outputPath );
-			var comparison = OperatingSystem.IsWindows()
-				? StringComparison.OrdinalIgnoreCase
-				: StringComparison.Ordinal;
-			if ( string.Equals( this.inputFullPath, outputFullPath, comparison ) ) {
-				throw new IOException( $"'{outputPath}' would overwrite input; aborting" );
-			}
-			if ( !File.Exists( outputFullPath ) && !Directory.Exists( outputFullPath ) ) {
-				return;
-			}
-			this.inputIdentity ??= (
-				await SystemReadOnlyFileSystemProvider.Instance.ObserveAsync(
-					this.inputFullPath,
-					followSymbolicLink: true,
-					cancellationToken: this.context.CancellationToken
-				).ConfigureAwait( false )
-			).EntryIdentity;
-			var outputIdentity = (
-				await SystemReadOnlyFileSystemProvider.Instance.ObserveAsync(
-					outputFullPath,
-					followSymbolicLink: true,
-					cancellationToken: this.context.CancellationToken
-				).ConfigureAwait( false )
-			).EntryIdentity;
-			if (
-				this.inputIdentity.Value.IsAvailable
-				&& outputIdentity.IsAvailable
-				&& this.inputIdentity.Value == outputIdentity
-			) {
-				throw new IOException( $"'{outputPath}' would overwrite input; aborting" );
-			}
 		}
 
 		private async Task<PieceWriter> OpenFilterAsync( string fileName ) {
@@ -273,28 +176,22 @@ public static class Command {
 				RedirectStandardError = true,
 				CreateNoWindow = true
 			};
-			string? commandFilePath = null;
 			if ( OperatingSystem.IsWindows() ) {
-				commandFilePath = System.IO.Path.Combine(
-					System.IO.Path.GetTempPath(),
-					$"icod-split-filter-{Guid.NewGuid():N}.cmd"
-				);
-				try {
+				if ( this.commandFilePath is null ) {
+					this.workspace = TemporaryWorkspace.Create( cancellationToken: this.context.CancellationToken );
+					this.commandFilePath = this.workspace.CreateFile( "filter-XXXXXXXX.cmd", this.context.CancellationToken );
 					await File.WriteAllTextAsync(
-						commandFilePath,
+						this.commandFilePath,
 						string.Concat( this.options.Filter!, Environment.NewLine ),
 						new UTF8Encoding( encoderShouldEmitUTF8Identifier: false ),
 						this.context.CancellationToken
 					).ConfigureAwait( false );
-				} catch {
-					DeleteTemporaryCommandFile( commandFilePath );
-					throw;
 				}
 				startInfo.FileName = Environment.GetEnvironmentVariable( "ComSpec" ) ?? "cmd.exe";
 				startInfo.ArgumentList.Add( "/d" );
 				startInfo.ArgumentList.Add( "/q" );
 				startInfo.ArgumentList.Add( "/c" );
-				startInfo.ArgumentList.Add( commandFilePath );
+				startInfo.ArgumentList.Add( this.commandFilePath );
 			} else {
 				startInfo.FileName = "/bin/sh";
 				startInfo.ArgumentList.Add( "-c" );
@@ -308,7 +205,6 @@ public static class Command {
 				}
 			} catch {
 				process.Dispose();
-				DeleteTemporaryCommandFile( commandFilePath );
 				throw;
 			}
 			var outputTask = process.StandardOutput.BaseStream.CopyToAsync(
@@ -324,6 +220,7 @@ public static class Command {
 			await Task.Yield();
 			return new PieceWriter(
 				process.StandardInput.BaseStream,
+				this.options.Separator,
 				this.context.CancellationToken,
 				async cancellationToken => {
 					try {
@@ -334,20 +231,16 @@ public static class Command {
 						}
 					} finally {
 						process.Dispose();
-						DeleteTemporaryCommandFile( commandFilePath );
 					}
 				}
 			);
 		}
 
-		private static void DeleteTemporaryCommandFile( string? commandFilePath ) {
-			if ( null == commandFilePath ) {
-				return;
-			}
+		public void Dispose() {
 			try {
-				File.Delete( commandFilePath );
-			} catch {
-				// Temporary command-file cleanup must not replace the filter result.
+				this.workspace?.Dispose();
+			} catch ( IOException ) {
+				// Cleanup must not replace the filter's exit status.
 			}
 		}
 	}
@@ -431,21 +324,16 @@ public static class Command {
 			if ( null == options ) {
 				return CommandExitCodes.UsageError;
 			}
-			var standardInput = context.StandardInputStream;
-			if ( null == standardInput ) {
+			var operand = new InputOperand( options.InputPath );
+			if ( operand.IsStandardInput && context.StandardInputStream is null ) {
 				inputAdapter = new TextReaderStream( context.StandardInput, leaveOpen: true );
-				standardInput = inputAdapter;
 			}
+			await using var source = inputAdapter is null ? InputSource.OpenBinary( operand, context ) : null;
+			Stream input = source?.BinaryStream ?? inputAdapter!;
 			await using var output = new ByteOutputStream( context.StandardOutput, context.StandardOutputStream );
 			await using var errorOutput = new ByteOutputStream( context.StandardError, context.StandardErrorStream );
-			var manager = new OutputManager( options, context, output, errorOutput );
-			var status = await ExecuteAsync(
-				options,
-				standardInput,
-				output,
-				manager,
-				context
-			).ConfigureAwait( false );
+			using var manager = new OutputManager( options, context, output, errorOutput );
+			var status = await ExecuteAsync( options, input, output, manager, context ).ConfigureAwait( false );
 			await output.CompleteAsync( context.CancellationToken ).ConfigureAwait( false );
 			await errorOutput.CompleteAsync( context.CancellationToken ).ConfigureAwait( false );
 			return status;
@@ -662,38 +550,17 @@ public static class Command {
 
 	private static async Task<int> ExecuteAsync(
 		SplitOptions options,
-		Stream standardInput,
+		Stream input,
 		ByteOutputStream standardOutput,
 		OutputManager manager,
 		CommandContext context
 	) {
-		Stream input;
-		var disposeInput = false;
-		if ( "-" == options.InputPath ) {
-			input = standardInput;
-		} else {
-			input = new FileStream(
-				options.InputPath,
-				FileMode.Open,
-				FileAccess.Read,
-				FileShare.Read,
-				BufferSize,
-				FileOptions.Asynchronous | FileOptions.SequentialScan
-			);
-			disposeInput = true;
-		}
-		try {
-			return options.Mode switch {
-				SplitMode.Bytes => await SplitByBytesAsync( input, options.UnitCount, manager, context.CancellationToken ).ConfigureAwait( false ),
-				SplitMode.LineBytes => await SplitByLineBytesAsync( input, options, manager, context.CancellationToken ).ConfigureAwait( false ),
-				SplitMode.Chunks => await SplitByChunksAsync( input, options, standardOutput, manager, context.CancellationToken ).ConfigureAwait( false ),
-				_ => await SplitByLinesAsync( input, options, manager, context.CancellationToken ).ConfigureAwait( false )
-			};
-		} finally {
-			if ( disposeInput ) {
-				await input.DisposeAsync().ConfigureAwait( false );
-			}
-		}
+		return options.Mode switch {
+			SplitMode.Bytes => await SplitByBytesAsync( input, options.UnitCount, manager, context.CancellationToken ).ConfigureAwait( false ),
+			SplitMode.LineBytes => await SplitByLineBytesAsync( input, options, manager, context.CancellationToken ).ConfigureAwait( false ),
+			SplitMode.Chunks => await SplitByChunksAsync( input, options, standardOutput, manager, context.CancellationToken ).ConfigureAwait( false ),
+			_ => await SplitByLinesAsync( input, options, manager, context.CancellationToken ).ConfigureAwait( false )
+		};
 	}
 
 	private static async Task<int> SplitByBytesAsync(
@@ -739,15 +606,17 @@ public static class Command {
 		OutputManager manager,
 		CancellationToken cancellationToken
 	) {
-		await using var record = TemporarySpool.Create();
-		var reader = new BufferedRecordReader( input, options.Separator );
+		using var reader = new DelimitedByteRecordSegmentReader( input, options.Separator );
 		PieceWriter? piece = null;
 		long pieceIndex = 0;
 		long recordCount = 0;
 		try {
-			while ( null != await reader.ReadRecordAsync( record.Stream, cancellationToken ).ConfigureAwait( false ) ) {
+			while ( await reader.ReadAsync( cancellationToken ).ConfigureAwait( false ) is { } segment ) {
 				piece ??= await manager.OpenAsync( pieceIndex ).ConfigureAwait( false );
-				await CopyAllAsync( record.Stream, piece.Stream, cancellationToken ).ConfigureAwait( false );
+				await piece.Records.WriteRecordAsync( segment.Data, segment.IsTerminated, cancellationToken ).ConfigureAwait( false );
+				if ( !segment.EndsRecord ) {
+					continue;
+				}
 				recordCount++;
 				if ( recordCount == options.UnitCount ) {
 					await piece.DisposeAsync().ConfigureAwait( false );
@@ -771,26 +640,31 @@ public static class Command {
 		CancellationToken cancellationToken
 	) {
 		await using var record = TemporarySpool.Create();
-		var reader = new BufferedRecordReader( input, options.Separator );
+		using var reader = new DelimitedByteRecordSegmentReader( input, options.Separator );
+		var writer = new DelimitedByteRecordWriter( record.Stream, options.Separator );
 		PieceWriter? piece = null;
 		long pieceIndex = 0;
 		long pieceLength = 0;
 		try {
-			while ( true ) {
-				var recordLength = await reader.ReadRecordAsync( record.Stream, cancellationToken ).ConfigureAwait( false );
-				if ( null == recordLength ) {
-					break;
+			while ( await reader.ReadAsync( cancellationToken ).ConfigureAwait( false ) is { } segment ) {
+				await writer.WriteRecordAsync( segment.Data, segment.IsTerminated, cancellationToken ).ConfigureAwait( false );
+				if ( !segment.EndsRecord ) {
+					continue;
 				}
-				if ( recordLength.Value <= options.UnitCount ) {
-					if ( null != piece && pieceLength + recordLength.Value > options.UnitCount ) {
+				var recordLength = record.Stream.Position;
+				record.Stream.SetLength( recordLength );
+				record.Stream.Position = 0;
+				if ( recordLength <= options.UnitCount ) {
+					if ( null != piece && recordLength > options.UnitCount - pieceLength ) {
 						await piece.DisposeAsync().ConfigureAwait( false );
 						piece = null;
 						pieceIndex++;
 						pieceLength = 0;
 					}
 					piece ??= await manager.OpenAsync( pieceIndex ).ConfigureAwait( false );
-					await CopyAllAsync( record.Stream, piece.Stream, cancellationToken ).ConfigureAwait( false );
-					pieceLength += recordLength.Value;
+					await CopyExactlyAsync( record.Stream, piece.Stream, recordLength, cancellationToken ).ConfigureAwait( false );
+					record.Stream.Position = 0;
+					pieceLength += recordLength;
 					continue;
 				}
 
@@ -800,8 +674,7 @@ public static class Command {
 					pieceIndex++;
 					pieceLength = 0;
 				}
-				record.Stream.Position = 0;
-				var remaining = recordLength.Value;
+				var remaining = recordLength;
 				while ( remaining > options.UnitCount ) {
 					await using var fullPiece = await manager.OpenAsync( pieceIndex++ ).ConfigureAwait( false );
 					await CopyExactlyAsync( record.Stream, fullPiece.Stream, options.UnitCount, cancellationToken ).ConfigureAwait( false );
@@ -812,6 +685,7 @@ public static class Command {
 					await CopyExactlyAsync( record.Stream, piece.Stream, remaining, cancellationToken ).ConfigureAwait( false );
 					pieceLength = remaining;
 				}
+				record.Stream.Position = 0;
 			}
 		} finally {
 			if ( null != piece ) {
@@ -833,7 +707,7 @@ public static class Command {
 			return await SplitRoundRobinAsync( input, options, standardOutput, manager, cancellationToken ).ConfigureAwait( false );
 		}
 		await using var spool = TemporarySpool.Create();
-		await input.CopyToAsync( spool.Stream, BufferSize, cancellationToken ).ConfigureAwait( false );
+		await StreamOperations.CopyAsync( input, spool.Stream, BufferSize, cancellationToken ).ConfigureAwait( false );
 		await spool.RewindAsync( cancellationToken ).ConfigureAwait( false );
 		return ChunkMode.Bytes == chunks.Mode
 			? await SplitBalancedBytesAsync( spool.Stream, options, standardOutput, manager, cancellationToken ).ConfigureAwait( false )
@@ -880,23 +754,23 @@ public static class Command {
 	) {
 		var chunks = options.Chunks!;
 		var totalBytes = input.Length;
-		var reader = new BufferedRecordReader( input, options.Separator );
-		await using var record = TemporarySpool.Create();
+		using var reader = new DelimitedByteRecordSegmentReader( input, options.Separator );
+		var output = new DelimitedByteRecordWriter( standardOutput, options.Separator );
 		PieceWriter? piece = null;
 		var currentChunk = -1;
 		long recordStart = 0;
 		long outputIndex = 0;
+		long nextOffset = 0;
 		try {
-			while ( true ) {
-				var recordLength = await reader.ReadRecordAsync( record.Stream, cancellationToken ).ConfigureAwait( false );
-				if ( null == recordLength ) {
-					break;
-				}
+			while ( await reader.ReadAsync( cancellationToken ).ConfigureAwait( false ) is { } segment ) {
 				var targetChunk = GetBalancedChunkIndex( recordStart, totalBytes, chunks.Count );
-				recordStart = checked( recordStart + recordLength.Value );
+				nextOffset = checked( nextOffset + segment.Data.Length + ( segment.IsTerminated ? 1 : 0 ) );
+				if ( segment.EndsRecord ) {
+					recordStart = nextOffset;
+				}
 				if ( null != chunks.Selected ) {
 					if ( chunks.Selected.Value - 1 == targetChunk ) {
-						await CopyAllAsync( record.Stream, standardOutput, cancellationToken ).ConfigureAwait( false );
+						await output.WriteRecordAsync( segment.Data, segment.IsTerminated, cancellationToken ).ConfigureAwait( false );
 					}
 					continue;
 				}
@@ -915,7 +789,7 @@ public static class Command {
 						options.ElideEmptyFiles ? outputIndex++ : targetChunk
 					).ConfigureAwait( false );
 				}
-				await CopyAllAsync( record.Stream, piece!.Stream, cancellationToken ).ConfigureAwait( false );
+				await piece!.Records.WriteRecordAsync( segment.Data, segment.IsTerminated, cancellationToken ).ConfigureAwait( false );
 			}
 			if ( null == chunks.Selected && !options.ElideEmptyFiles ) {
 				if ( null != piece ) {
@@ -959,27 +833,26 @@ public static class Command {
 	) {
 		var chunks = options.Chunks!;
 		var writers = null == chunks.Selected ? new PieceWriter?[chunks.Count] : null;
-		var reader = new BufferedRecordReader( input, options.Separator );
-		await using var record = TemporarySpool.Create();
+		using var reader = new DelimitedByteRecordSegmentReader( input, options.Separator );
+		var output = new DelimitedByteRecordWriter( standardOutput, options.Separator );
 		long recordIndex = 0;
 		try {
-			while ( null != await reader.ReadRecordAsync( record.Stream, cancellationToken ).ConfigureAwait( false ) ) {
+			while ( await reader.ReadAsync( cancellationToken ).ConfigureAwait( false ) is { } segment ) {
 				var target = (int)( recordIndex % chunks.Count );
-				if ( null != chunks.Selected ) {
-					if ( chunks.Selected.Value - 1 == target ) {
-						await CopyAllAsync( record.Stream, standardOutput, cancellationToken ).ConfigureAwait( false );
-						if ( options.Unbuffered ) {
-							await standardOutput.FlushAsync( cancellationToken ).ConfigureAwait( false );
-						}
+				if ( chunks.Selected is null || chunks.Selected.Value - 1 == target ) {
+					var writer = output;
+					if ( writers is not null ) {
+						var piece = writers[ target ] ??= await manager.OpenAsync( target ).ConfigureAwait( false );
+						writer = piece.Records;
 					}
-				} else {
-					writers![target] ??= await manager.OpenAsync( target ).ConfigureAwait( false );
-					await CopyAllAsync( record.Stream, writers[target]!.Stream, cancellationToken ).ConfigureAwait( false );
-					if ( options.Unbuffered ) {
-						await writers[target]!.Stream.FlushAsync( cancellationToken ).ConfigureAwait( false );
+					await writer.WriteRecordAsync( segment.Data, segment.IsTerminated, cancellationToken ).ConfigureAwait( false );
+					if ( options.Unbuffered && segment.EndsRecord ) {
+						await writer.FlushAsync( cancellationToken ).ConfigureAwait( false );
 					}
 				}
-				recordIndex++;
+				if ( segment.EndsRecord ) {
+					recordIndex++;
+				}
 			}
 			if ( null != writers && !options.ElideEmptyFiles ) {
 				for ( var index = 0; index < writers.Length; index++ ) {
@@ -1011,33 +884,17 @@ public static class Command {
 		}
 	}
 
-	private static async Task CopyAllAsync(
-		Stream source,
-		Stream destination,
-		CancellationToken cancellationToken
-	) {
-		source.Position = 0;
-		await source.CopyToAsync( destination, BufferSize, cancellationToken ).ConfigureAwait( false );
-	}
-
 	private static async Task CopyExactlyAsync(
 		Stream source,
 		Stream destination,
 		long count,
 		CancellationToken cancellationToken
 	) {
-		var buffer = new byte[BufferSize];
-		var remaining = count;
-		while ( 0 < remaining ) {
-			var read = await source.ReadAsync(
-				buffer.AsMemory( 0, (int)Math.Min( buffer.Length, remaining ) ),
-				cancellationToken
-			).ConfigureAwait( false );
-			if ( 0 == read ) {
-				throw new EndOfStreamException();
-			}
-			await destination.WriteAsync( buffer.AsMemory( 0, read ), cancellationToken ).ConfigureAwait( false );
-			remaining -= read;
+		var copied = await StreamOperations.CopyCountAsync(
+			source, destination, count, BufferSize, cancellationToken
+		).ConfigureAwait( false );
+		if ( copied != count ) {
+			throw new EndOfStreamException();
 		}
 	}
 
