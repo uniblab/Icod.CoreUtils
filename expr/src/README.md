@@ -1,6 +1,6 @@
 # `expr` implementation
 
-This directory contains the standalone GNU-compatible `expr` language. The command uses the regular-expression foundation established by Completion Gate C1 but keeps expression grammar and evaluation policy inside the `expr` project.
+This directory contains the standalone GNU-compatible `expr` language. The command delegates regular expression matching to `Icod.Expressions` and owns the expression grammar and evaluation rules.
 
 ## Components
 
@@ -13,7 +13,7 @@ This directory contains the standalone GNU-compatible `expr` language. The comma
 
 ## Regular expressions
 
-The evaluator compiles patterns through `IRegularExpressionProvider` with the Gate C1 GNU `expr` compatibility profile. Matching is anchored at the beginning of the source operand. A pattern with a capture returns the first captured string; a pattern without a capture returns the matched logical-character length; failure returns the corresponding GNU null value.
+The evaluator compiles patterns through `IRegularExpressionProvider` from `Icod.Expressions` with `RegularExpressionOptions.GnuExprCompatibility`. Matches must start at the beginning of the source operand. A pattern with a capture returns the first captured string. Otherwise, a match returns the logical-character count. Failure returns the corresponding GNU null value.
 
 ## Arithmetic and evaluation
 

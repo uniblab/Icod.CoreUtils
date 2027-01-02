@@ -28,7 +28,7 @@ Input and output use `CommandContext` and cancellation-aware TAP APIs. Contexts 
 - `src/Command.cs` parses GNU-style options and owns command-level diagnostics and streams.
 - `src/PtxEngine.cs` reads parameter files and input contexts and drives external ordering.
 - `src/PtxContextReader.cs` implements default sentence, line, whole-input, and custom-regexp context selection.
-- `src/PtxPatterns.cs` adapts byte data to the Shared GNU Emacs regular-expression engine and implements bytewise word ordering.
+- `src/PtxPatterns.cs` uses the GNU Emacs engine in `Icod.Expressions` 1.0.1 for custom patterns and implements bytewise word ordering.
 - `src/PtxStorage.cs` owns the context spool and the occurrence run codec.
 - `src/PtxFormatter.cs` plans and writes dumb, roff, and TeX fields.
 - `src/PtxModel.cs` contains command-local settings and records.
@@ -37,7 +37,7 @@ No command project references this project, and this project references no other
 
 ## MEMORY BOUNDARY
 
-Default GNU sentence recognition and traditional line recognition stream their source contexts. Custom sentence regular expressions require whole-source matching because the Shared managed GNU engine operates on a complete searchable string; occurrence ordering and context storage remain externally spooled and bounded.
+Default GNU sentence recognition and traditional line recognition stream their source contexts. Custom sentence patterns search the whole input. Custom word patterns search one context at a time. Both use byte offsets, including when the input contains malformed UTF-8. The command spools contexts and occurrences to bound memory use during sorting.
 
 ## AUTHORS
 

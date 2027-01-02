@@ -32,7 +32,20 @@ For an existing installation, use the update command.
 dotnet tool update --global Icod.CoreUtils
 ```
 
-Append `--version 1.0.5` to either `dotnet tool` command to select this release.
+These commands select the latest stable release. To try the **2.0.0-alpha.1**
+prerelease from a local build, use the installation command under
+[Building, testing, and packaging](https://github.com/uniblab/Icod.CoreUtils#building-testing-and-packaging).
+
+## Regular expressions in 2.0.0-alpha.1
+
+`nl`, `csplit`, `ptx`, `tac` and `expr` now use
+[Icod.Expressions 1.0.1](https://www.nuget.org/packages/Icod.Expressions/1.0.1).
+Their command-line options are unchanged.
+
+**In-process callers of `expr`** must rebuild if they use the
+`Command.RunAsync` overload that accepts a regular expression provider.
+The provider interface now comes from `Icod.Expressions`. See the
+[provider migration example](https://github.com/uniblab/Icod.CoreUtils/blob/main/expr/README.md#in-process-callers).
 
 ## Support the Project
 
@@ -65,10 +78,9 @@ coreutils seq 1 5 | coreutils tail -n 2
 5
 ```
 
-In **1.0.5**, [`nl`](https://github.com/uniblab/Icod.CoreUtils/blob/main/nl/README.md) uses
-[Icod.Expressions 1.0.0](https://www.nuget.org/packages/Icod.Expressions/1.0.0)
-for GNU basic regular expressions. To keep all five lines and number only the
-ones containing `2` or `4`, use the `p` pattern style for body lines.
+To keep all five lines and number only the ones containing `2` or `4`,
+give [`nl`](https://github.com/uniblab/Icod.CoreUtils/blob/main/nl/README.md)
+a GNU basic regular expression after the `p` body style.
 
 ```sh
 coreutils seq 1 5 | coreutils nl -b "p[24]"
@@ -175,7 +187,7 @@ The scripts write packages to `artifacts/`. To try a local build, use that
 directory as the package source and install into a separate tool directory.
 
 ```sh
-dotnet tool install Icod.CoreUtils --source ./artifacts --tool-path ./artifacts/tools --version 1.0.5
+dotnet tool install Icod.CoreUtils --source ./artifacts --tool-path ./artifacts/tools --version 2.0.0-alpha.1
 ```
 
 ### Manual build

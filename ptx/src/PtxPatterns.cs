@@ -1,10 +1,12 @@
+extern alias Expressions;
+
 namespace Icod.CoreUtils.Ptx;
 
 using System.Text;
-using Icod.CommandFramework.RegularExpressions;
-using Icod.CommandFramework.Text;
+using Expressions::Icod.CommandFramework.RegularExpressions;
+using TextDecodingMode = Expressions::Icod.CommandFramework.Text.TextDecodingMode;
 
-/// <summary>Provides byte-oriented keyword and context matching over the Shared GNU Emacs regular-expression engine.</summary>
+/// <summary>Provides byte-oriented keyword and context matching with the GNU Emacs engine in Icod.Expressions.</summary>
 internal sealed class PtxPatterns {
 	private static readonly Encoding Latin1 = Encoding.Latin1;
 	private static readonly RegularExpressionInputOptions ByteInputOptions = new() {
@@ -199,7 +201,7 @@ internal sealed class PtxPatterns {
 		// The formatter passes an exclusive upper bound. Matching a prepared full
 		// context would allow the regex to inspect bytes beyond that bound and can
 		// change leftmost-longest selection, so preserve the bounded historical
-		// input here until the framework exposes a bounded prepared-match surface.
+		// input here to keep the search within the formatter's limit.
 		var text = Latin1.GetString( context.Span[ ..limit ] );
 		var result = this.wordExpression.Match(
 			text,

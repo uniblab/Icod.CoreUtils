@@ -50,7 +50,7 @@ Without `--keep-files`, files created by the current invocation are removed when
 
 ## PLATFORM NOTES
 
-The implementation uses temporary spools and the shared managed GNU basic-regular-expression engine, so seekable source input and a native regex library are not required.
+The command spools input so it can read from a pipe. It uses `Icod.Expressions` 1.0.1 to match GNU basic regular expressions against each line's bytes, excluding the final line feed.
 
 ## AUTHORS
 

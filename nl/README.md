@@ -24,7 +24,7 @@ Supported options are `--body-numbering`, `--section-delimiter`, `--footer-numbe
 
 All operands form one logical document. The current number, section, blank-line group, and deferred overflow state continue across file boundaries and missing operands. Section delimiters select header, body, or footer styles and normally reset the current number.
 
-Use `pBRE` with `-h`, `-b`, or `-f` to number matching header, body, or footer lines. The `Icod.Expressions` 1.0.0 GNU basic regular expression engine searches each decoded line without its final line feed. An empty pattern matches every line, including blank lines.
+Use `pBRE` with `-h`, `-b`, or `-f` to number matching header, body, or footer lines. The `Icod.Expressions` 1.0.1 GNU basic regular expression engine searches each decoded line without its final line feed. An empty pattern matches every line, including blank lines.
 
 In a POSIX shell, the following command numbers body lines containing a repeated two-digit code such as `12-12`. A line containing only `12-13` keeps its text and receives a blank number field.
 
