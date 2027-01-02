@@ -64,6 +64,8 @@ Completion Gate E1 traversal is owned by `Icod.CommandFramework.FileSystem.Trave
 ## Framework-owned authoritative metadata and timestamps
 
 Completion Gate E3 metadata is now owned by `Icod.CommandFramework.FileSystem.Metadata`. Coreutils consumes `IFileSystemMetadataProvider`, `SystemFileSystemMetadataProvider`, `FileSystemMetadata`, `FileSystemInformation`, timestamp-mutation requests, and explicit metadata-availability values from the published framework package. The duplicate local Metadata implementation and its duplicate tests are removed by G3E2.
+`SplitOutputGuard` checks each generated `split` and `csplit` output before creation. It uses `RecursivePathSafety` for normalized path comparisons and the framework's traversal provider for link identities. A different spelling or hard link to the input must never allow the command to truncate it.
+
 ## Framework-owned single-path mutation
 
 Completion Gate E4 mutation is owned by `Icod.CommandFramework.FileSystem.Mutation`. Coreutils consumes the framework race-aware single-path creation, linking, removal, mode mutation, UID/GID mutation, capability reporting, and identity-precondition contracts directly. G3G2 removes the duplicate local Mutation implementation and its duplicate Shared tests.

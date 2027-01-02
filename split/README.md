@@ -52,7 +52,9 @@ The implementation protects against an output piece overwriting the input, inclu
 
 ## PLATFORM NOTES
 
-`--filter` uses `/bin/sh -c` on Unix-like systems and the configured command processor on Windows, with the output piece name supplied in the `FILE` environment variable. Ordinary split data remains byte preserving.
+`--filter` uses `/bin/sh -c` on Unix-like systems and the configured command processor on Windows, with the output piece name supplied in the `FILE` environment variable. The Windows command file lives in a temporary workspace owned by the invocation. Cleanup runs after the filters finish, including on failure.
+
+Line and round-robin modes stream records in bounded segments, preserving the separator and any unterminated final record. Line-byte mode spools a record to decide whether it fits. Balanced chunk modes spool the input to measure its length.
 
 ## AUTHORS
 
