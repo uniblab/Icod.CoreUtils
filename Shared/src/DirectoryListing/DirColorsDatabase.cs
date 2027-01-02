@@ -22,6 +22,9 @@
 namespace Icod.CoreUtils.Shared.DirectoryListing;
 
 using System.Text;
+using Icod.CommandFramework.CommandLine;
+using Icod.CommandFramework.Diagnostics;
+using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.Presentation;
 
 /// <summary>Identifies the shell syntax emitted by <c>dircolors</c>.</summary>
@@ -467,6 +470,18 @@ public sealed class DirColorsDatabase {
 
 /// <summary>Implements the GNU <c>dircolors</c> executable over the shared parser.</summary>
 public static class DirColorsCommand {
+	private static readonly OptionParser Parser = new(
+		[
+			new OptionDefinition( "sh", 'b', [ "sh", "bourne-shell" ] ),
+			new OptionDefinition( "csh", 'c', [ "csh", "c-shell" ] ),
+			new OptionDefinition( "print-database", 'p', [ "print-database" ] ),
+			new OptionDefinition( "print-ls-colors", null, [ "print-ls-colors" ] ),
+			new OptionDefinition( "help", null, [ "help" ] ),
+			new OptionDefinition( "version", null, [ "version" ] )
+		],
+		new OptionParserSettings { Ordering = OptionOrdering.Permute }
+	);
+
 	/// <summary>Runs <c>dircolors</c>.</summary>
 	/// <param name="arguments">Command-line arguments.</param>
 	/// <param name="standardInput">Standard input.</param>
@@ -488,39 +503,31 @@ public static class DirColorsCommand {
 		ArgumentNullException.ThrowIfNull( standardOutput );
 		ArgumentNullException.ThrowIfNull( standardError );
 		environment ??= SystemEnvironmentVariableProvider.Instance;
-		var shell = (DirColorsShell?)null;
-		var printDatabase = false;
-		var printLsColors = false;
-		var operand = (string?)null;
-		var operandsOnly = false;
-		foreach ( var argument in arguments ) {
-			cancellationToken.ThrowIfCancellationRequested();
-			if ( operandsOnly ) {
-				if ( operand is not null ) {
-					return await UsageErrorAsync( standardError, $"extra operand '{argument}'" ).ConfigureAwait( false );
-				}
-				operand = argument;
-				continue;
-			}
-			switch ( argument ) {
-				case "--": operandsOnly = true; break;
-				case "-b": case "--sh": case "--bourne-shell": shell = DirColorsShell.Bourne; break;
-				case "-c": case "--csh": case "--c-shell": shell = DirColorsShell.Csh; break;
-				case "-p": case "--print-database": printDatabase = true; break;
-				case "--print-ls-colors": printLsColors = true; break;
-				case "--help": await PrintHelpAsync( standardOutput ).ConfigureAwait( false ); return 0;
-				case "--version": await standardOutput.WriteLineAsync( "dircolors (Icod.CoreUtils) 1.0" ).ConfigureAwait( false ); return 0;
-				default:
-					if ( argument.StartsWith( '-' ) && "-" != argument ) {
-						return await UsageErrorAsync( standardError, $"unrecognized option '{argument}'" ).ConfigureAwait( false );
-					}
-					if ( operand is not null ) {
-						return await UsageErrorAsync( standardError, $"extra operand '{argument}'" ).ConfigureAwait( false );
-					}
-					operand = argument;
-					break;
-			}
+		cancellationToken.ThrowIfCancellationRequested();
+		var parsed = Parser.Parse( arguments );
+		if ( !parsed.IsSuccess ) {
+			return await UsageErrorAsync( standardError, SharedUtils.FormatOptionErrorDetail( "dircolors", parsed.Errors[ 0 ] ) ).ConfigureAwait( false );
 		}
+		if ( parsed.HasOption( "help" ) ) {
+			await PrintHelpAsync( standardOutput ).ConfigureAwait( false );
+			return 0;
+		}
+		if ( parsed.HasOption( "version" ) ) {
+			await standardOutput.WriteLineAsync( "dircolors (Icod.CoreUtils) 1.0" ).ConfigureAwait( false );
+			return 0;
+		}
+		if ( parsed.Operands.Count > 1 ) {
+			return await UsageErrorAsync( standardError, $"extra operand '{parsed.Operands[ 1 ]}'" ).ConfigureAwait( false );
+		}
+		var operand = parsed.Operands.FirstOrDefault();
+		var selected = parsed.Options.LastOrDefault( static option => option.Definition.Key is "sh" or "csh" );
+		DirColorsShell? shell = selected?.Definition.Key switch {
+			"sh" => DirColorsShell.Bourne,
+			"csh" => DirColorsShell.Csh,
+			_ => null
+		};
+		var printDatabase = parsed.HasOption( "print-database" );
+		var printLsColors = parsed.HasOption( "print-ls-colors" );
 		if ( printDatabase ) {
 			if ( shell is not null ) {
 				return await UsageErrorAsync( standardError, "options to output shell code are incompatible with '--print-database'" ).ConfigureAwait( false );
@@ -540,19 +547,16 @@ public static class DirColorsCommand {
 
 		DirColorsDatabase database;
 		try {
-			if ( operand is not null ) {
+			if ( operand is null ) {
+				database = DirColorsDatabase.ParseBuiltIn();
+			} else {
 				operand = await Icod.CoreUtils.Shared.FileSystem.Traversal.PathnameOperandExpander.ExpandSingularAsync(
 					operand,
 					cancellationToken: cancellationToken
 				).ConfigureAwait( false );
-			}
-			if ( operand is null ) {
-				database = DirColorsDatabase.ParseBuiltIn();
-			} else if ( "-" == operand ) {
-				database = await DirColorsDatabase.ParseAsync( standardInput, "-", cancellationToken ).ConfigureAwait( false );
-			} else {
-				using var reader = new StreamReader( operand, Encoding.UTF8, true );
-				database = await DirColorsDatabase.ParseAsync( reader, operand, cancellationToken ).ConfigureAwait( false );
+				var context = new CommandContext( "dircolors", standardInput, standardOutput, standardError, cancellationToken: cancellationToken );
+				await using var source = InputSource.OpenText( new InputOperand( operand ), context, Encoding.UTF8 );
+				database = await DirColorsDatabase.ParseAsync( source.TextReader!, operand, cancellationToken ).ConfigureAwait( false );
 			}
 		} catch ( Exception exception ) when ( exception is IOException or UnauthorizedAccessException ) {
 			await standardError.WriteLineAsync( $"dircolors: {exception.Message}" ).ConfigureAwait( false );

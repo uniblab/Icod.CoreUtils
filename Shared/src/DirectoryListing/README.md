@@ -2,6 +2,8 @@
 
 This directory owns the Batch 46 implementation shared by `ls`, `dir`, `vdir`, and `dircolors`.
 
+`dircolors` uses CommandFramework to parse command-line options and open a database file or standard input. When shell flags are combined, the final one selects the output syntax. The caller retains ownership of standard input.
+
 ## Boundaries
 
 - `DirectoryListingOptions.cs` defines the three executable profiles and their common GNU-style option vocabulary.
