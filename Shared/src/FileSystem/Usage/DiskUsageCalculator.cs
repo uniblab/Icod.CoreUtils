@@ -20,7 +20,6 @@
 */
 
 using Path = global::System.IO.Path;
-using System.IO.Enumeration;
 using Icod.CommandFramework.FileSystem.Metadata;
 using Icod.CommandFramework.FileSystem.Traversal;
 
@@ -241,25 +240,25 @@ public sealed class DiskUsageCalculator {
 	}
 
 	private sealed class ExclusionSelector : IPathTraversalSelector {
-		private readonly IReadOnlyList<string> patterns;
+		private static readonly PathnamePatternOptions ExclusionOptions = new() {
+			LeadingPeriodPolicy = LeadingPeriodPolicy.WildcardMayMatch
+		};
+		private readonly PathnamePattern[] patterns;
 
 		/// <summary>Initializes a selector for GNU-style exclusion globs.</summary>
 		/// <param name="patterns">The patterns matched against names and relative paths.</param>
 		public ExclusionSelector( IReadOnlyList<string> patterns ) {
-			this.patterns = patterns ?? throw new ArgumentNullException( nameof( patterns ) );
+			ArgumentNullException.ThrowIfNull( patterns );
+			this.patterns = patterns.Select( static pattern => PathnamePattern.Parse( pattern, ExclusionOptions ) ).ToArray();
 		}
 
 		/// <inheritdoc/>
 		public PathTraversalSelection Select( PathTraversalEntry entry ) {
 			ArgumentNullException.ThrowIfNull( entry );
-			var ignoreCase = OperatingSystem.IsWindows();
 			foreach ( var pattern in patterns ) {
 				if (
-					FileSystemName.MatchesSimpleExpression( pattern, entry.Name, ignoreCase )
-					|| (
-						entry.RelativePath.Length > 0
-						&& FileSystemName.MatchesSimpleExpression( pattern, entry.RelativePath, ignoreCase )
-					)
+					pattern.IsMatch( entry.Name )
+					|| ( entry.RelativePath.Length > 0 && pattern.IsMatch( entry.RelativePath ) )
 				) {
 					return PathTraversalSelection.ExcludeAll;
 				}

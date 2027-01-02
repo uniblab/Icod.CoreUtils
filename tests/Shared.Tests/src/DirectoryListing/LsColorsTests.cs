@@ -4,6 +4,27 @@ using Icod.CoreUtils.Shared.DirectoryListing;
 using Xunit;
 
 /// <summary>Verifies GNU LS_COLORS parsing, matching, and presentation controls.</summary>
+	/// <summary>Verifies literal brackets, character classes and case-sensitive color selectors.</summary>
+	[Theory]
+	[InlineData( ".lib1.cs", "*.cs", true )]
+	[InlineData( "lib3.cs", "lib[1-4].cs", true )]
+	[InlineData( "lib3.cs", "lib[!1-4].cs", false )]
+	[InlineData( "lib[", "lib[", true )]
+	[InlineData( "lib.CS", "*.cs", false )]
+	[InlineData( "", "*", true )]
+	[InlineData( "", "?", false )]
+	public void MatchesColorSelectors( string name, string pattern, bool expected ) {
+		Assert.Equal( expected, GlobMatcher.IsMatch( name, pattern ) );
+	}
+
+	/// <summary>Checks that a leading period can match a color rule, with the last rule taking precedence.</summary>
+	[Fact]
+	public void ColorsHiddenFilesByExtension() {
+		var colors = LsColors.Parse( "*.cs=31:*[0-9].cs=32:fi=0" );
+		Assert.Equal( "32", colors.ResolveStyle( ".sample1.cs", "fi" ) );
+		Assert.Equal( "0", colors.ResolveStyle( ".sample1.CS", "fi" ) );
+	}
+
 public sealed class LsColorsTests {
 	/// <summary>Verifies decoded indicator and extension rules.</summary>
 	[Fact]
