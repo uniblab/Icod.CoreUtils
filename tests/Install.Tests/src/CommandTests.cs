@@ -5,6 +5,34 @@ using Xunit;
 
 /// <summary>Exercises Batch 45 <c>install</c> behavior.</summary>
 public sealed class CommandTests {
+	[Fact]
+	public async Task ClusteredBackupOptionAfterSourceOverridesDisabledBackups() {
+		var root = CreateTemporaryDirectory();
+		try {
+			var source = System.IO.Path.Combine( root, "source" );
+			var destination = System.IO.Path.Combine( root, "destination" );
+			await File.WriteAllTextAsync( source, "new" );
+			await File.WriteAllTextAsync( destination, "old" );
+
+			Assert.Equal( 0, await RunAsync( [ "--backup=off", source, "-cbS.old", "--", destination ] ) );
+			Assert.Equal( "new", await File.ReadAllTextAsync( destination ) );
+			Assert.Equal( "old", await File.ReadAllTextAsync( string.Concat( destination, ".old" ) ) );
+		} finally {
+			DeleteTree( root );
+		}
+	}
+
+	[Theory]
+	[InlineData( "--strip=yes", "install: option '--strip' does not allow an argument" )]
+	[InlineData( "-m", "install: option requires an argument -- 'm'" )]
+	[InlineData( "--suffix=", "install: backup suffix must be one nonempty filename suffix" )]
+	public async Task InvalidValuesReportOneCommandPrefix( string option, string expected ) {
+		using var error = new StringWriter();
+		var status = await InstallCommand.RunAsync( [ option ], TextReader.Null, TextWriter.Null, error );
+		Assert.Equal( 1, status );
+		Assert.StartsWith( expected, error.ToString() );
+	}
+
 	/// <summary>Verifies ordinary files are installed through staged replacement.</summary>
 	[Fact]
 	public async Task InstallsOrdinaryFile() {
