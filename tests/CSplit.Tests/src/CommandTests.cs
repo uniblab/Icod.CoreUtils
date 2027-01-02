@@ -7,6 +7,24 @@ using Xunit;
 
 /// <summary>Exercises GNU-compatible csplit command behavior.</summary>
 public sealed class CommandTests {
+	[Theory]
+	[InlineData( 65535 )]
+	[InlineData( 65536 )]
+	[InlineData( 131073 )]
+	public async Task LineIndexSpansBufferBoundariesAndKeepsTheFinalByte( int length ) {
+		using var directory = new TemporaryDirectory();
+		var input = directory.File( "input" );
+		var prefix = directory.File( "part" );
+		var first = Enumerable.Repeat( (byte)0xff, length ).Concat( new byte[] { 10, 10 } ).ToArray();
+		await File.WriteAllBytesAsync( input, first.Append( (byte)0xfe ).ToArray() );
+
+		var result = await RunAsync( [ "-q", "-f", prefix, input, "3" ] );
+
+		Assert.Equal( CommandExitCodes.Success, result.Status );
+		Assert.Equal( first, await File.ReadAllBytesAsync( prefix + "00" ) );
+		Assert.Equal( new byte[] { 0xfe }, await File.ReadAllBytesAsync( prefix + "01" ) );
+	}
+
 	/// <summary>Verifies that compiled split controls use the published Expressions type.</summary>
 	[Fact]
 	public void RegexControlUsesExpressionsAssembly() {

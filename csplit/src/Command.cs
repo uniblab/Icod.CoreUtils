@@ -12,6 +12,7 @@ using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
 using Icod.CommandFramework.FileSystem.RecursiveMutation;
 using Icod.CommandFramework.IO;
+using Icod.CommandFramework.Records;
 using Icod.CoreUtils.Shared.FileSystem;
 using Expressions::Icod.CommandFramework.RegularExpressions;
 
@@ -200,34 +201,20 @@ public static class Command {
 		}
 
 		public async Task BuildAsync( Stream source, CancellationToken cancellationToken ) {
-			var buffer = new byte[BufferSize];
+			using var reader = new DelimitedByteRecordSegmentReader( source, RecordSeparator.LineFeed );
+			var writer = new DelimitedByteRecordWriter( this.data.Stream, RecordSeparator.LineFeed );
 			long lineStart = 0;
-			while ( true ) {
-				cancellationToken.ThrowIfCancellationRequested();
-				var read = await source.ReadAsync( buffer.AsMemory(), cancellationToken ).ConfigureAwait( false );
-				if ( 0 == read ) {
-					break;
+			while ( await reader.ReadAsync( cancellationToken ).ConfigureAwait( false ) is { } segment ) {
+				await writer.WriteRecordAsync( segment.Data, segment.IsTerminated, cancellationToken ).ConfigureAwait( false );
+				if ( !segment.EndsRecord ) {
+					continue;
 				}
-				await this.data.Stream.WriteAsync(
-					buffer.AsMemory( 0, read ),
-					cancellationToken
-				).ConfigureAwait( false );
-				for ( var indexInBuffer = 0; indexInBuffer < read; indexInBuffer++ ) {
-					this.DataLength = checked( this.DataLength + 1 );
-					if ( (byte)'\n' == buffer[indexInBuffer] ) {
-						await this.WriteExtentAsync(
-							new LineExtent( lineStart, this.DataLength - lineStart ),
-							cancellationToken
-						).ConfigureAwait( false );
-						lineStart = this.DataLength;
-					}
-				}
-			}
-			if ( lineStart < this.DataLength ) {
+				this.DataLength = this.data.Stream.Position;
 				await this.WriteExtentAsync(
 					new LineExtent( lineStart, this.DataLength - lineStart ),
 					cancellationToken
 				).ConfigureAwait( false );
+				lineStart = this.DataLength;
 			}
 			await this.data.Stream.FlushAsync( cancellationToken ).ConfigureAwait( false );
 			await this.index.Stream.FlushAsync( cancellationToken ).ConfigureAwait( false );

@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
+using Icod.CommandFramework.IO;
 using Icod.CoreUtils.Shared.FileSystem.Traversal;
 using Icod.CoreUtils.Shared.Time;
 
@@ -94,7 +95,7 @@ public static class Command {
 
 	private sealed class InputCursor : IAsyncDisposable {
 		private readonly TextReader reader;
-		private readonly bool ownsReader;
+		private readonly IDisposable? owner;
 		private readonly bool eliminateFormFeeds;
 		private readonly char[] buffer = new char[BufferSize];
 		private int bufferIndex;
@@ -113,21 +114,19 @@ public static class Command {
 		public InputCursor(
 			string displayName,
 			TextReader reader,
-			bool ownsReader,
+			IDisposable? owner,
 			bool eliminateFormFeeds,
 			DateTime headerDate
 		) {
 			this.DisplayName = displayName;
 			this.reader = reader;
-			this.ownsReader = ownsReader;
+			this.owner = owner;
 			this.eliminateFormFeeds = eliminateFormFeeds;
 			this.HeaderDate = headerDate;
 		}
 
 		public ValueTask DisposeAsync() {
-			if ( this.ownsReader ) {
-				this.reader.Dispose();
-			}
+			this.owner?.Dispose();
 			return ValueTask.CompletedTask;
 		}
 
@@ -499,35 +498,16 @@ public static class Command {
 		}
 
 		private InputCursor OpenCursor( string path, TextReader? alternateStandardInput = null ) {
-			if ( "-" == path ) {
-				return new InputCursor(
-					string.Empty,
-					alternateStandardInput ?? this.context.StandardInput,
-					ownsReader: null != alternateStandardInput,
-					this.options.OmitPagination,
-					DateTime.Now
-				);
+			var operand = new InputOperand( path );
+			var headerDate = operand.IsStandardInput ? DateTime.Now : File.GetLastWriteTime( path );
+			if ( alternateStandardInput is not null ) {
+				return new InputCursor( string.Empty, alternateStandardInput, alternateStandardInput, this.options.OmitPagination, headerDate );
 			}
-			var headerDate = File.GetLastWriteTime( path );
-			var stream = new FileStream(
-				path,
-				FileMode.Open,
-				FileAccess.Read,
-				FileShare.ReadWrite | FileShare.Delete,
-				BufferSize,
-				FileOptions.Asynchronous | FileOptions.SequentialScan
-			);
-			var reader = new StreamReader(
-				stream,
-				Encoding.UTF8,
-				detectEncodingFromByteOrderMarks: true,
-				bufferSize: BufferSize,
-				leaveOpen: false
-			);
+			var source = InputSource.OpenText( operand, this.context, Encoding.UTF8, bufferSize: BufferSize );
 			return new InputCursor(
-				path,
-				reader,
-				ownsReader: true,
+				operand.IsStandardInput ? string.Empty : path,
+				source.TextReader!,
+				source,
 				this.options.OmitPagination,
 				headerDate
 			);

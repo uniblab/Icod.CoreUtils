@@ -207,12 +207,14 @@ public static class Command {
 				process.Dispose();
 				throw;
 			}
-			var outputTask = process.StandardOutput.BaseStream.CopyToAsync(
+			var outputTask = StreamOperations.CopyAsync(
+				process.StandardOutput.BaseStream,
 				this.standardOutput,
 				BufferSize,
 				this.context.CancellationToken
 			);
-			var errorTask = process.StandardError.BaseStream.CopyToAsync(
+			var errorTask = StreamOperations.CopyAsync(
+				process.StandardError.BaseStream,
 				this.standardError,
 				BufferSize,
 				this.context.CancellationToken

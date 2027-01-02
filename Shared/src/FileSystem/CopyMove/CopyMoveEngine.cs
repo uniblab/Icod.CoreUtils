@@ -31,6 +31,8 @@ using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.CommandFramework.FileSystem;
 namespace Icod.CoreUtils.Shared.FileSystem.CopyMove;
 
+using Icod.CommandFramework.IO;
+
 /// <summary>
 /// Implements shared source/destination classification, E5 recursive planning, E6 replacement,
 /// same-filesystem rename, cross-filesystem fallback, and partial-failure cleanup for <c>cp</c> and <c>mv</c>.
@@ -476,7 +478,7 @@ public sealed class CopyMoveEngine {
 					FileOptions.Asynchronous | FileOptions.SequentialScan
 				);
 				if ( destination is not FileStream destinationFile ) {
-					await source.CopyToAsync( destination, CopyBufferSize, token ).ConfigureAwait( false );
+					await StreamOperations.CopyAsync( source, destination, CopyBufferSize, token ).ConfigureAwait( false );
 					return;
 				}
 				var copied = await CopyContentAsync( source, destinationFile, options, token ).ConfigureAwait( false );

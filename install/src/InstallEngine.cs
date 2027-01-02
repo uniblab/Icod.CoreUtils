@@ -1,5 +1,6 @@
 namespace Icod.CoreUtils.Install;
 
+using Icod.CommandFramework.IO;
 using Icod.CommandFramework.FileSystem.Metadata;
 using Icod.CoreUtils.Shared.FileSystem;
 using Icod.CoreUtils.Shared.FileSystem.Modes;
@@ -670,7 +671,7 @@ internal sealed class InstallEngine {
 			CopyBufferSize,
 			FileOptions.Asynchronous | FileOptions.SequentialScan
 		);
-		await source.CopyToAsync( destination, CopyBufferSize, cancellationToken ).ConfigureAwait( false );
+		await StreamOperations.CopyAsync( source, destination, CopyBufferSize, cancellationToken ).ConfigureAwait( false );
 	}
 
 	private static async ValueTask<bool> FilesEqualAsync(

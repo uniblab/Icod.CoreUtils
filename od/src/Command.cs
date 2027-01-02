@@ -1042,8 +1042,7 @@ BSD behavior is best effort; the tested platforms are Windows, Ubuntu, and macOS
 	private sealed class ConcatenatedInput : IAsyncDisposable {
 		private readonly CommandContext myContext;
 		private readonly IReadOnlyList<string> myFiles;
-		private Stream? myCurrent;
-		private bool myCurrentOwned;
+		private InputSource? myCurrent;
 		private int myIndex;
 		public bool HadError {
 			get;
@@ -1067,36 +1066,23 @@ BSD behavior is best effort; the tested platforms are Windows, Ubuntu, and macOS
 					if ( this.myIndex >= this.myFiles.Count ) {
 						return 0;
 					}
-					var path = this.myFiles[ this.myIndex++ ];
-					if ( "-" == path ) {
-						this.myCurrent = this.myContext.StandardInputStream;
-						this.myCurrentOwned = false;
-						if ( null == this.myCurrent ) {
-							await this.ReportAsync( "standard input is not available as a binary stream" ).ConfigureAwait( false );
-							continue;
-						}
-					} else {
-						try {
-							this.myCurrent = new FileStream(
-								path,
-								FileMode.Open,
-								FileAccess.Read,
-								FileShare.ReadWrite | FileShare.Delete,
-								bufferSize: 8192,
-								FileOptions.Asynchronous | FileOptions.SequentialScan
-							);
-							this.myCurrentOwned = true;
-						} catch ( Exception ex ) when ( ex is IOException or UnauthorizedAccessException ) {
-							await this.ReportAsync(
-								string.Concat( "cannot open '", path, "': ", ex.Message )
-							).ConfigureAwait( false );
-							continue;
-						}
+					var operand = new InputOperand( this.myFiles[ this.myIndex++ ] );
+					if ( operand.IsStandardInput && this.myContext.StandardInputStream is null ) {
+						await this.ReportAsync( "standard input is not available as a binary stream" ).ConfigureAwait( false );
+						continue;
+					}
+					try {
+						this.myCurrent = InputSource.OpenBinary( operand, this.myContext, bufferSize: 8192 );
+					} catch ( Exception ex ) when ( ex is IOException or UnauthorizedAccessException ) {
+						await this.ReportAsync(
+							string.Concat( "cannot open '", operand.Value, "': ", ex.Message )
+						).ConfigureAwait( false );
+						continue;
 					}
 				}
 
 				try {
-					var read = await this.myCurrent.ReadAsync( buffer, cancellationToken ).ConfigureAwait( false );
+					var read = await this.myCurrent.BinaryStream!.ReadAsync( buffer, cancellationToken ).ConfigureAwait( false );
 					if ( 0 < read ) {
 						return read;
 					}
@@ -1112,7 +1098,7 @@ BSD behavior is best effort; the tested platforms are Windows, Ubuntu, and macOS
 		}
 
 		private async ValueTask CloseCurrentAsync() {
-			if ( this.myCurrentOwned && null != this.myCurrent ) {
+			if ( null != this.myCurrent ) {
 				try {
 					await this.myCurrent.DisposeAsync().ConfigureAwait( false );
 				} catch ( IOException ex ) {
@@ -1120,7 +1106,6 @@ BSD behavior is best effort; the tested platforms are Windows, Ubuntu, and macOS
 				}
 			}
 			this.myCurrent = null;
-			this.myCurrentOwned = false;
 		}
 
 		private async ValueTask ReportAsync(
